@@ -20,7 +20,7 @@ type Inspector struct {
 
 func NewInspector() *Inspector { return &Inspector{Limits: DefaultLimits()} }
 
-func (i *Inspector) ValidatePath(selectedPath string) (Inspection, error) {
+func (i *Inspector) InspectArchive(selectedPath string) (Inspection, error) {
 	file, size, err := openSelectedFile(selectedPath)
 	if err != nil {
 		return Inspection{}, err
