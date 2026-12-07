@@ -1,7 +1,5 @@
 package model
 
-import "hv-launcher/internal/linuwux"
-
 type AggregateStatus string
 
 const (
@@ -40,12 +38,12 @@ type ModuleVerificationStore interface {
 	SaveIfChanged(ModuleVerificationOutcome) error
 }
 
-type PathMode string
+type CompatibilityPath string
 
 const (
-	PathNative     PathMode = "native"
-	PathHypervisor PathMode = "hypervisor"
-	PathNone       PathMode = "none"
+	CompatibilityPathNative     CompatibilityPath = "native"
+	CompatibilityPathHypervisor CompatibilityPath = "hypervisor"
+	CompatibilityPathNone       CompatibilityPath = "none"
 )
 
 type Check struct {
@@ -119,25 +117,15 @@ type ProtonStatus struct {
 type RuntimeState string
 
 const (
-	RuntimeStateAbsent      RuntimeState = "absent"
-	RuntimeStateAvailable   RuntimeState = "available"
-	RuntimeStateInvalid     RuntimeState = "invalid"
-	RuntimeStateUnsupported RuntimeState = "unsupported"
+	RuntimeStateAbsent    RuntimeState = "absent"
+	RuntimeStateAvailable RuntimeState = "available"
+	RuntimeStateInvalid   RuntimeState = "invalid"
 )
 
 type RuntimeStatus struct {
-	Supported   bool         `json:"supported"`
-	Available   bool         `json:"available"`
-	State       RuntimeState `json:"state"`
-	Path        string       `json:"path"`
-	LibraryPath string       `json:"libraryPath"`
-	Detail      string       `json:"detail,omitempty"`
-}
-
-type LinUwUxStatus struct {
-	Available bool          `json:"available"`
-	Proton    ProtonStatus  `json:"proton"`
-	Runtime   RuntimeStatus `json:"runtime"`
+	State  RuntimeState `json:"state"`
+	Path   string       `json:"path"`
+	Detail string       `json:"detail,omitempty"`
 }
 
 type InvalidProtonTool struct {
@@ -146,25 +134,26 @@ type InvalidProtonTool struct {
 }
 
 type SystemStatus struct {
-	Status  AggregateStatus `json:"status"`
-	Path    PathMode        `json:"path"`
-	CPU     CPUStatus       `json:"cpu"`
-	Kernel  KernelStatus    `json:"kernel"`
-	Modules ModuleStatus    `json:"modules"`
-	Proton  ProtonStatus    `json:"proton"`
-	LinUwUx LinUwUxStatus   `json:"linuwux"`
-	Checks  []Check         `json:"checks"`
+	Status         AggregateStatus   `json:"status"`
+	Path           CompatibilityPath `json:"path"`
+	CPU            CPUStatus         `json:"cpu"`
+	Kernel         KernelStatus      `json:"kernel"`
+	Modules        ModuleStatus      `json:"modules"`
+	Proton         ProtonStatus      `json:"proton"`
+	LinUwUxRuntime RuntimeStatus     `json:"linuwuxRuntime"`
+	ArtituxRuntime RuntimeStatus     `json:"artitux"`
+	Checks         []Check           `json:"checks"`
 }
 
 type ManagedGame struct {
-	AppID          string       `json:"appId"`
-	Name           string       `json:"name"`
-	Shortcut       bool         `json:"shortcut"`
-	OriginalLaunch string       `json:"originalLaunch"`
-	ManagedLaunch  string       `json:"managedLaunch"`
-	WrapperPath    string       `json:"wrapperPath"`
-	Mode           linuwux.Mode `json:"mode,omitempty"`
-	Params         []string     `json:"params,omitempty"`
+	AppID          string         `json:"appId"`
+	Name           string         `json:"name"`
+	Shortcut       bool           `json:"shortcut"`
+	OriginalLaunch string         `json:"originalLaunch"`
+	ManagedLaunch  string         `json:"managedLaunch"`
+	WrapperPath    string         `json:"wrapperPath"`
+	Mode           LaunchMode     `json:"mode,omitempty"`
+	Params         []RuntimeParam `json:"params,omitempty"`
 }
 
 type ConfigDocument struct {
@@ -173,18 +162,21 @@ type ConfigDocument struct {
 }
 
 type ManageGameRequest struct {
-	Name          string       `json:"name"`
-	Shortcut      bool         `json:"shortcut"`
-	CurrentLaunch string       `json:"currentLaunch"`
-	Mode          linuwux.Mode `json:"mode,omitempty"`
-	Params        []string     `json:"params,omitempty"`
+	Name          string     `json:"name"`
+	Shortcut      bool       `json:"shortcut"`
+	CurrentLaunch string     `json:"currentLaunch"`
+	Mode          LaunchMode `json:"mode"`
+	Params        []struct {
+		Name  string `json:"name"`
+		Value *int   `json:"value"`
+	} `json:"params,omitempty"`
 }
 
 type ManageGameResponse struct {
-	AppID         string       `json:"appId"`
-	ManagedLaunch string       `json:"managedLaunch"`
-	WrapperPath   string       `json:"wrapperPath"`
-	Mode          linuwux.Mode `json:"mode"`
+	AppID         string     `json:"appId"`
+	ManagedLaunch string     `json:"managedLaunch"`
+	WrapperPath   string     `json:"wrapperPath"`
+	Mode          LaunchMode `json:"mode"`
 }
 
 type SessionStartRequest struct {
@@ -214,4 +206,21 @@ type Session struct {
 	AppID      string `json:"appId"`
 	InstanceID uint64 `json:"instanceId,omitempty"`
 	Source     string `json:"source"`
+}
+
+type LaunchMode string
+
+const (
+	ModeProton         LaunchMode = "proton"
+	ModeLinUwUxRuntime LaunchMode = "linuwux-runtime"
+	ModeArtituxRuntime LaunchMode = "artitux-runtime"
+)
+
+type RuntimeParam struct {
+	Name  string `json:"name"`
+	Value int    `json:"value"`
+}
+
+func (m LaunchMode) Valid() bool {
+	return m == ModeProton || m == ModeLinUwUxRuntime || m == ModeArtituxRuntime
 }

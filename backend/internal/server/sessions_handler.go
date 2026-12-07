@@ -4,10 +4,11 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
 	"hv-launcher/internal/hypervisor"
 	"hv-launcher/internal/model"
 	"hv-launcher/internal/steamprocess"
+
+	"github.com/go-chi/chi/v5"
 )
 
 func (s *Service) startSession(w http.ResponseWriter, r *http.Request) {
@@ -41,11 +42,11 @@ func (s *Service) startSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if path == model.PathNone {
+	if path == model.CompatibilityPathNone {
 		writeError(w, http.StatusConflict, errors.New("host has no supported CPUID execution path"))
 		return
 	}
-	if path == model.PathNative {
+	if path == model.CompatibilityPathNative {
 		writeJSON(w, http.StatusOK, model.SessionStartResponse{Mode: model.SessionModePassthrough})
 		return
 	}

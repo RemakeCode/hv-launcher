@@ -25,55 +25,84 @@ type Inspector struct {
 }
 
 type RuntimeInspector interface {
-	Inspect(context.Context) (model.RuntimeStatus, error)
+	Inspect(mode model.LaunchMode) model.RuntimeStatus
 }
 
 func NewInspector(userHome string) *Inspector {
 	return &Inspector{Reader: OSReader{}, Runner: ExecRunner{}, Paths: DefaultPaths(userHome), Logger: slog.Default()}
 }
 
-func (i *Inspector) CompatibilityPath() (model.PathMode, error) {
+func (i *Inspector) CompatibilityPath() (model.CompatibilityPath, error) {
 	_, _, path, _, err := i.compatibility()
 	return path, err
 }
 
-func (i *Inspector) Inspect(ctx context.Context, controllerState string) (model.SystemStatus, error) {
+func (i *Inspector) Status(ctx context.Context, controllerState string) (model.SystemStatus, error) {
 	cpu, kernel, path, flags, err := i.compatibility()
 	if err != nil {
 		return model.SystemStatus{}, err
 	}
 
-	modules, moduleErr := i.inspectModules(ctx, kernel.Release, controllerState)
+	modules, moduleErr := i.moduleStatus(ctx, kernel.Release, controllerState)
 	if moduleErr != nil {
 		return model.SystemStatus{}, moduleErr
 	}
-	proton := i.inspectProton()
-	runtimeStatus := model.RuntimeStatus{State: model.RuntimeStateAbsent}
-	if i.Runtime != nil {
-		inspected, runtimeErr := i.Runtime.Inspect(ctx)
-		if runtimeErr != nil {
-			runtimeStatus = model.RuntimeStatus{
-				Supported: true, State: model.RuntimeStateInvalid,
-				Detail: "LinUwUx runtime inspection failed",
-			}
-			i.Logger.Warn("LinUwUx runtime inspection failed", "error", runtimeErr)
-		} else {
-			runtimeStatus = inspected
-		}
-	}
-	status := deriveStatusWithRuntime(cpu, kernel, path, modules, proton, runtimeStatus, flags)
+
+	proton := i.protonStatus()
+
+	linuwuxRuntime := i.runtimeStatus(model.ModeLinUwUxRuntime)
+	artituxRuntime := i.runtimeStatus(model.ModeArtituxRuntime)
+
+	status := deriveStatusWithRuntimes(cpu, kernel, path, modules, proton, linuwuxRuntime, artituxRuntime, flags)
+
 	return status, nil
 }
 
-func (i *Inspector) compatibility() (model.CPUStatus, model.KernelStatus, model.PathMode, map[string]bool, error) {
+func (i *Inspector) runtimeStatus(mode model.LaunchMode) model.RuntimeStatus {
+	if i.Runtime == nil {
+		return model.RuntimeStatus{State: model.RuntimeStateAbsent}
+	}
+
+	status := i.Runtime.Inspect(mode)
+	if status.State == "" {
+		return model.RuntimeStatus{State: model.RuntimeStateAbsent}
+	}
+
+	return status
+}
+
+func (i *Inspector) ResolveMode(mode model.LaunchMode) (model.LaunchMode, string, error) {
+	switch mode {
+	case model.ModeProton:
+		if !i.protonStatus().Found {
+			return "", "", errors.New("LinUwUx Proton is not currently available")
+		}
+		return mode, "", nil
+	case model.ModeLinUwUxRuntime, model.ModeArtituxRuntime:
+		status := i.runtimeStatus(mode)
+		if status.State == model.RuntimeStateAvailable {
+			return mode, status.Path, nil
+		}
+
+		if mode == model.ModeLinUwUxRuntime {
+			return "", "", errors.New("LinUwUx runtime is not currently available")
+		}
+
+		return "", "", errors.New("Artitux runtime is not currently available")
+	default:
+		return "", "", errors.New("mode must be proton, linuwux-runtime, or artitux-runtime")
+	}
+}
+
+func (i *Inspector) compatibility() (model.CPUStatus, model.KernelStatus, model.CompatibilityPath, map[string]bool, error) {
 	cpuData, err := i.Reader.ReadFile(i.Paths.CPUInfo)
 	if err != nil {
-		return model.CPUStatus{}, model.KernelStatus{}, model.PathNone, nil, fmt.Errorf("read CPU information: %w", err)
+		return model.CPUStatus{}, model.KernelStatus{}, model.CompatibilityPathNone, nil, fmt.Errorf("read CPU information: %w", err)
 	}
 
 	kernelData, err := i.Reader.ReadFile(i.Paths.KernelRelease)
 	if err != nil {
-		return model.CPUStatus{}, model.KernelStatus{}, model.PathNone, nil, fmt.Errorf("read kernel release: %w", err)
+		return model.CPUStatus{}, model.KernelStatus{}, model.CompatibilityPathNone, nil, fmt.Errorf("read kernel release: %w", err)
 	}
 
 	dmi := strings.Join([]string{
@@ -84,12 +113,12 @@ func (i *Inspector) compatibility() (model.CPUStatus, model.KernelStatus, model.
 
 	cpu, flags, err := classifyCPU(string(cpuData), dmi)
 	if err != nil {
-		return model.CPUStatus{}, model.KernelStatus{}, model.PathNone, nil, err
+		return model.CPUStatus{}, model.KernelStatus{}, model.CompatibilityPathNone, nil, err
 	}
 
 	kernel, err := classifyKernel(strings.TrimSpace(string(kernelData)))
 	if err != nil {
-		return model.CPUStatus{}, model.KernelStatus{}, model.PathNone, nil, err
+		return model.CPUStatus{}, model.KernelStatus{}, model.CompatibilityPathNone, nil, err
 	}
 
 	return cpu, kernel, selectPath(cpu, kernel), flags, nil
@@ -166,29 +195,29 @@ func classifyKernel(release string) (model.KernelStatus, error) {
 	return model.KernelStatus{Release: release, Major: major, Minor: minor, Supported: major > 6 || major == 6 && minor >= 0}, nil
 }
 
-func selectPath(cpu model.CPUStatus, kernel model.KernelStatus) model.PathMode {
+func selectPath(cpu model.CPUStatus, kernel model.KernelStatus) model.CompatibilityPath {
 	if !cpu.Supported || !kernel.Supported {
-		return model.PathNone
+		return model.CompatibilityPathNone
 	}
 
 	if cpu.Vendor == "GenuineIntel" {
-		return model.PathNative
+		return model.CompatibilityPathNative
 	}
 	if cpu.Vendor != "AuthenticAMD" {
-		return model.PathNone
+		return model.CompatibilityPathNone
 	}
 	if cpu.SteamDeck {
-		return model.PathHypervisor
+		return model.CompatibilityPathHypervisor
 	}
 
 	zen := generationNumber(cpu.Architecture)
 	if zen >= 4 && kernelAtLeast(kernel, 6, 18) && cpu.CPUIDFaultFlag {
-		return model.PathNative
+		return model.CompatibilityPathNative
 	}
-	return model.PathHypervisor
+	return model.CompatibilityPathHypervisor
 }
 
-func (i *Inspector) inspectModules(ctx context.Context, release, controllerState string) (model.ModuleStatus, error) {
+func (i *Inspector) moduleStatus(ctx context.Context, release, controllerState string) (model.ModuleStatus, error) {
 	status := model.ModuleStatus{ControllerState: controllerState}
 	if i.VerificationStore != nil {
 		outcome, err := i.VerificationStore.Load()
@@ -238,7 +267,7 @@ func (i *Inspector) inspectModules(ctx context.Context, release, controllerState
 	return status, nil
 }
 
-func (i *Inspector) inspectProton() model.ProtonStatus {
+func (i *Inspector) protonStatus() model.ProtonStatus {
 	found := map[string]bool{}
 	invalid := map[string]string{}
 	for _, root := range i.Paths.SteamRoots {
@@ -277,13 +306,15 @@ func (i *Inspector) inspectProton() model.ProtonStatus {
 	return model.ProtonStatus{Found: len(tools) > 0, Tools: tools, Invalid: invalidTools}
 }
 
-func deriveStatus(cpu model.CPUStatus, kernel model.KernelStatus, path model.PathMode, modules model.ModuleStatus, proton model.ProtonStatus, _ map[string]bool) model.SystemStatus {
-	return deriveStatusWithRuntime(cpu, kernel, path, modules, proton, model.RuntimeStatus{
+func deriveStatus(cpu model.CPUStatus, kernel model.KernelStatus, path model.CompatibilityPath, modules model.ModuleStatus, proton model.ProtonStatus, _ map[string]bool) model.SystemStatus {
+	return deriveStatusWithRuntimes(cpu, kernel, path, modules, proton, model.RuntimeStatus{
+		State: model.RuntimeStateAbsent,
+	}, model.RuntimeStatus{
 		State: model.RuntimeStateAbsent,
 	}, nil)
 }
 
-func deriveStatusWithRuntime(cpu model.CPUStatus, kernel model.KernelStatus, path model.PathMode, modules model.ModuleStatus, proton model.ProtonStatus, runtimeStatus model.RuntimeStatus, _ map[string]bool) model.SystemStatus {
+func deriveStatusWithRuntimes(cpu model.CPUStatus, kernel model.KernelStatus, path model.CompatibilityPath, modules model.ModuleStatus, proton model.ProtonStatus, linuwuxRuntime, artituxRuntime model.RuntimeStatus, _ map[string]bool) model.SystemStatus {
 	checks := []model.Check{
 		{ID: "cpu", OK: cpu.Supported, Label: "CPU", Detail: cpu.Generation, Remedy: failedRemedy(cpu.Supported, "Requires Intel 4th generation or AMD Ryzen 1st generation or newer.")},
 		{ID: "kernel", OK: kernel.Supported, Label: "Linux kernel", Detail: kernel.Release, Remedy: failedRemedy(kernel.Supported, "Upgrade to Linux kernel 6.0 or newer.")},
@@ -291,31 +322,28 @@ func deriveStatusWithRuntime(cpu model.CPUStatus, kernel model.KernelStatus, pat
 	umipOK := !cpu.UMIPRequiredOff || !cpu.UMIPPresent
 	checks = append(checks, model.Check{ID: "umip", OK: umipOK, Label: "UMIP", Detail: umipDetail(cpu), Remedy: failedRemedy(umipOK, "Add clearcpuid=514 (or clearcpuid=umip) to the kernel command line and reboot.")})
 
-	nativeOK := path != model.PathNative || cpu.CPUIDFaultFlag
-	if path == model.PathNative {
+	nativeOK := path != model.CompatibilityPathNative || cpu.CPUIDFaultFlag
+	if path == model.CompatibilityPathNative {
 		checks = append(checks, model.Check{ID: "cpuid-fault", OK: nativeOK, Label: "Native CPUID faulting", Detail: boolDetail(nativeOK, "advertised by the running kernel", "not advertised by the running kernel"), Remedy: failedRemedy(nativeOK, "Use a kernel that exposes the cpuid_fault CPU flag.")})
 	}
-	if path == model.PathHypervisor {
+	if path == model.CompatibilityPathHypervisor {
 		moduleOK := modules.EmulationInstalled && modules.EmulationCompatible && moduleVerificationReady(modules)
 		checks = append(checks, model.Check{ID: "emulation-module", OK: moduleOK, Label: "CPUID module", Detail: moduleDetail(modules), Remedy: moduleRemedy(modules, moduleOK)})
 	}
-	integrationAvailable := proton.Found || runtimeStatus.Available
+	integrationAvailable := proton.Found || linuwuxRuntime.State == model.RuntimeStateAvailable || artituxRuntime.State == model.RuntimeStateAvailable
 	checks = append(checks, model.Check{
-		ID: "linuwux", OK: integrationAvailable, Label: "LinUwUx integration",
-		Detail: linuwuxDetail(proton, runtimeStatus),
+		ID: "runtime", OK: integrationAvailable, Label: "Launch method availability",
+		Detail: launchMethodDetail(proton, linuwuxRuntime, artituxRuntime),
 		Remedy: failedRemedy(integrationAvailable, "Open Readiness details and setup to set up patched Proton or follow external runtime installation instructions."),
 	})
-	linuwuxStatus := model.LinUwUxStatus{
-		Available: integrationAvailable, Proton: proton, Runtime: runtimeStatus,
-	}
 
 	aggregate := model.StatusSetupRequired
 	if modules.ControllerState == "recovery-required" {
 		aggregate = model.StatusRecovery
-	} else if !cpu.Supported || !kernel.Supported || path == model.PathNone {
+	} else if !cpu.Supported || !kernel.Supported || path == model.CompatibilityPathNone {
 		aggregate = model.StatusUnsupported
 	} else if allChecksOK(checks) {
-		if path == model.PathNative {
+		if path == model.CompatibilityPathNative {
 			aggregate = model.StatusNativeReady
 		} else {
 			aggregate = model.StatusHypervisorReady
@@ -323,7 +351,7 @@ func deriveStatusWithRuntime(cpu model.CPUStatus, kernel model.KernelStatus, pat
 	}
 	return model.SystemStatus{
 		Status: aggregate, Path: path, CPU: cpu, Kernel: kernel, Modules: modules,
-		Proton: proton, LinUwUx: linuwuxStatus, Checks: checks,
+		Proton: proton, LinUwUxRuntime: linuwuxRuntime, ArtituxRuntime: artituxRuntime, Checks: checks,
 	}
 }
 
@@ -551,26 +579,33 @@ func protonDetail(status model.ProtonStatus) string {
 	return strings.Join(status.Tools, ", ")
 }
 
-func linuwuxDetail(proton model.ProtonStatus, runtimeStatus model.RuntimeStatus) string {
-	methods := make([]string, 0, 2)
+func launchMethodDetail(proton model.ProtonStatus, linuwuxRuntime, artituxRuntime model.RuntimeStatus) string {
+	methods := make([]string, 0, 3)
 	if proton.Found {
 		methods = append(methods, "Proton: "+strings.Join(proton.Tools, ", "))
 	}
-	if runtimeStatus.Available {
-		detail := "Runtime installed"
-		methods = append(methods, detail)
+	if linuwuxRuntime.State == model.RuntimeStateAvailable {
+		methods = append(methods, "LinUwUx runtime installed")
+	}
+	if artituxRuntime.State == model.RuntimeStateAvailable {
+		methods = append(methods, "Artitux runtime installed")
 	}
 	if len(methods) > 0 {
 		return strings.Join(methods, "; ")
 	}
-	if runtimeStatus.State == model.RuntimeStateUnsupported {
-		return "no supported method detected; runtime is unsupported on this architecture"
-	}
 	if len(proton.Invalid) > 0 {
 		return "Proton: " + protonDetail(proton)
 	}
-	if runtimeStatus.State == model.RuntimeStateInvalid && runtimeStatus.Detail != "" {
-		return "Runtime: " + runtimeStatus.Detail
+	for _, runtime := range []struct {
+		name   string
+		status model.RuntimeStatus
+	}{
+		{"LinUwUx", linuwuxRuntime},
+		{"Artitux", artituxRuntime},
+	} {
+		if runtime.status.State == model.RuntimeStateInvalid && runtime.status.Detail != "" {
+			return runtime.name + " runtime: " + runtime.status.Detail
+		}
 	}
 	return "no supported method detected"
 }

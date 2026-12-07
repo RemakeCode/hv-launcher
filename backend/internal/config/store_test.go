@@ -5,26 +5,22 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
+	"strings"
 	"testing"
 
-	"hv-launcher/internal/linuwux"
 	"hv-launcher/internal/model"
 )
 
-func TestStorePersistsAtomicallyAndMigratesVersionZero(t *testing.T) {
+func TestStorePersistsAtomically(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"games":{}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"version":1,"games":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if store.Snapshot().Version != CurrentVersion {
-		t.Fatalf("version was not migrated")
-	}
-	if err := store.PutGame(model.ManagedGame{AppID: "10", Name: "Game"}); err != nil {
+	if err := store.PutGame(model.ManagedGame{AppID: "10", Mode: model.ModeProton, Name: "Game"}); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := Open(dir)
@@ -56,19 +52,19 @@ func TestStoreRollsBackMemoryWhenPersistenceFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := model.ManagedGame{AppID: "10", Name: "Original"}
+	original := model.ManagedGame{AppID: "10", Mode: model.ModeProton, Name: "Original"}
 	if err := store.PutGame(original); err != nil {
 		t.Fatal(err)
 	}
 	store.path = filepath.Join(t.TempDir(), "missing", "config.json")
 
-	if err := store.PutGame(model.ManagedGame{AppID: "20", Name: "New"}); err == nil {
+	if err := store.PutGame(model.ManagedGame{AppID: "20", Mode: model.ModeProton, Name: "New"}); err == nil {
 		t.Fatal("put unexpectedly succeeded")
 	}
 	if _, ok := store.Game("20"); ok {
 		t.Fatal("failed put remained in memory")
 	}
-	if err := store.PutGame(model.ManagedGame{AppID: "10", Name: "Changed"}); err == nil {
+	if err := store.PutGame(model.ManagedGame{AppID: "10", Mode: model.ModeProton, Name: "Changed"}); err == nil {
 		t.Fatal("replacement unexpectedly succeeded")
 	}
 	if game, _ := store.Game("10"); !reflect.DeepEqual(game, original) {
@@ -95,19 +91,22 @@ func TestOptionalModesRemainAbsentUntilExplicitlySaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	game, ok := store.Game("10")
-	if !ok || game.Mode.ResolveLegacyMode() != linuwux.ModeProton || game.Mode != "" || len(game.Params) != 0 {
-		t.Fatalf("legacy mode = %q (resolved %q)", game.Mode, game.Mode.ResolveLegacyMode())
+	if !ok || game.Mode != "" || len(game.Params) != 0 {
+		t.Fatalf("unexpected legacy entry: %+v", game)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(after, original) {
-		t.Fatalf("opening legacy config rewrote it:\n%s", after)
+		t.Fatalf("opening a released configuration rewrote it:\n%s", after)
 	}
 
-	game.Mode = linuwux.ModeRuntime
-	game.Params = []string{"PROTON_AVX", "LINUWUX_LEGACY_PROFILE"}
+	game.Mode = model.ModeLinUwUxRuntime
+	game.Params = []model.RuntimeParam{
+		{Name: "PROTON_AVX", Value: 1},
+		{Name: "LINUWUX_LEGACY_PROFILE", Value: 1},
+	}
 	if err := store.PutGame(game); err != nil {
 		t.Fatal(err)
 	}
@@ -115,14 +114,62 @@ func TestOptionalModesRemainAbsentUntilExplicitlySaved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved, _ := reopened.Game("10"); saved.Mode != linuwux.ModeRuntime || !slices.Equal(saved.Params, game.Params) {
+	if saved, _ := reopened.Game("10"); saved.Mode != model.ModeLinUwUxRuntime || !reflect.DeepEqual(saved.Params, game.Params) {
 		t.Fatalf("saved game = %+v", saved)
+	}
+	if version := reopened.Snapshot().Version; version != 1 {
+		t.Fatalf("saved configuration version = %d, want 1", version)
 	}
 }
 
-func TestInvalidModesAreRejectedAtWriteTime(t *testing.T) {
+func TestLoadPreservesSavedParamsOutsideTheCatalog(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	original := []byte(`{"version":1,"games":{"10":{"appId":"10","mode":"artitux-runtime","params":[{"name":"ARTITUX_XCR0"},{"name":"ARTITUX_CPU_CAP","value":2}]}}}`)
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	game, ok := store.Game("10")
+	wantParams := []model.RuntimeParam{
+		{Name: "ARTITUX_XCR0", Value: 0},
+		{Name: "ARTITUX_CPU_CAP", Value: 2},
+	}
+	if !ok || game.Mode != model.ModeArtituxRuntime || !reflect.DeepEqual(game.Params, wantParams) {
+		t.Fatalf("saved game = %+v", game)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, original) {
+		t.Fatal("opening the configuration rewrote it")
+	}
+}
+
+func TestPutGameRejectsInvalidModesAndParams(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutGame(model.ManagedGame{AppID: "10", Mode: "invalid"}); err == nil {
+		t.Fatal("invalid game mode was persisted")
+	}
+	if err := store.PutGame(model.ManagedGame{AppID: "10", Params: []model.RuntimeParam{{Name: "PROTON_AVX", Value: 1}}}); err == nil {
+		t.Fatal("Proton params were persisted")
+	}
+}
+
+func TestMalformedDocumentsAreRejectedWhenLoading(t *testing.T) {
 	for _, document := range []string{
-		`{"version":1,"games":{"10":{"appId":"10","mode":"automatic"}}}`,
+		`{"games":{}}`,
+		`{"version":0,"games":{}}`,
+		`{"version":1}`,
+		`{"version":1,"games":null}`,
+		`{"version":1,"games":{"10":{"appId":"10","mode":"linuwux-runtime","params":["PROTON_AVX"]}}}`,
 	} {
 		t.Run(document, func(t *testing.T) {
 			dir := t.TempDir()
@@ -131,24 +178,35 @@ func TestInvalidModesAreRejectedAtWriteTime(t *testing.T) {
 			if err := os.WriteFile(path, original, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Open(dir); err != nil {
-				t.Fatalf("opening manually edited configuration failed: %v", err)
+			if _, err := Open(dir); err == nil {
+				t.Fatal("malformed configuration was accepted")
 			}
 			after, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(after, original) {
-				t.Fatal("invalid configuration was rewritten")
+				t.Fatal("malformed configuration was rewritten")
 			}
 		})
 	}
+}
 
-	store, err := Open(t.TempDir())
+func TestNewerConfigurationIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	document := []byte(`{"version":2,"games":{}}`)
+	if err := os.WriteFile(path, document, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("newer configuration returned %v", err)
+	}
+	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutGame(model.ManagedGame{AppID: "10", Mode: "invalid"}); err == nil {
-		t.Fatal("invalid game mode was persisted")
+	if !bytes.Equal(after, document) {
+		t.Fatal("newer configuration was rewritten")
 	}
 }

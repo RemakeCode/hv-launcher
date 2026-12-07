@@ -90,14 +90,14 @@ func TestPathSelectionMatrix(t *testing.T) {
 		name     string
 		cpu      model.CPUStatus
 		kernel   model.KernelStatus
-		expected model.PathMode
+		expected model.CompatibilityPath
 	}{
-		{"Intel native", model.CPUStatus{Vendor: "GenuineIntel", Supported: true}, model.KernelStatus{Major: 6, Minor: 0, Supported: true}, model.PathNative},
-		{"Zen 3 hypervisor", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen3", Supported: true}, model.KernelStatus{Major: 6, Minor: 18, Supported: true}, model.PathHypervisor},
-		{"Zen 4 old kernel", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen4", Supported: true, CPUIDFaultFlag: true}, model.KernelStatus{Major: 6, Minor: 17, Supported: true}, model.PathHypervisor},
-		{"Zen 4 native", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen4", Supported: true, CPUIDFaultFlag: true}, model.KernelStatus{Major: 6, Minor: 18, Supported: true}, model.PathNative},
-		{"Zen 4 no flag", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen4", Supported: true}, model.KernelStatus{Major: 6, Minor: 18, Supported: true}, model.PathHypervisor},
-		{"Deck", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen2", Supported: true, SteamDeck: true}, model.KernelStatus{Major: 6, Minor: 18, Supported: true}, model.PathHypervisor},
+		{"Intel native", model.CPUStatus{Vendor: "GenuineIntel", Supported: true}, model.KernelStatus{Major: 6, Minor: 0, Supported: true}, model.CompatibilityPathNative},
+		{"Zen 3 hypervisor", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen3", Supported: true}, model.KernelStatus{Major: 6, Minor: 18, Supported: true}, model.CompatibilityPathHypervisor},
+		{"Zen 4 old kernel", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen4", Supported: true, CPUIDFaultFlag: true}, model.KernelStatus{Major: 6, Minor: 17, Supported: true}, model.CompatibilityPathHypervisor},
+		{"Zen 4 native", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen4", Supported: true, CPUIDFaultFlag: true}, model.KernelStatus{Major: 6, Minor: 18, Supported: true}, model.CompatibilityPathNative},
+		{"Zen 4 no flag", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen4", Supported: true}, model.KernelStatus{Major: 6, Minor: 18, Supported: true}, model.CompatibilityPathHypervisor},
+		{"Deck", model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen2", Supported: true, SteamDeck: true}, model.KernelStatus{Major: 6, Minor: 18, Supported: true}, model.CompatibilityPathHypervisor},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -108,7 +108,7 @@ func TestPathSelectionMatrix(t *testing.T) {
 	}
 }
 
-func TestInspectDerivesActionableStatusesWithoutMutation(t *testing.T) {
+func TestStatusDerivesActionableStatusesWithoutMutation(t *testing.T) {
 	root := t.TempDir()
 	write := func(relative, contents string) string {
 		path := filepath.Join(root, relative)
@@ -133,11 +133,11 @@ func TestInspectDerivesActionableStatusesWithoutMutation(t *testing.T) {
 	inspector := &Inspector{Reader: OSReader{}, Runner: runner, Paths: Paths{
 		CPUInfo: cpuPath, KernelRelease: kernelPath, ModulesRoot: moduleRoot, SteamRoots: []string{steamRoot},
 	}}
-	status, err := inspector.Inspect(context.Background(), "idle")
+	status, err := inspector.Status(context.Background(), "idle")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Status != model.StatusSetupRequired || status.Path != model.PathHypervisor {
+	if status.Status != model.StatusSetupRequired || status.Path != model.CompatibilityPathHypervisor {
 		t.Fatalf("unexpected status: %+v", status)
 	}
 	if !status.CPU.UMIPRequiredOff || !status.CPU.UMIPPresent || !status.Modules.KVMBusy || !status.Proton.Found {
@@ -177,12 +177,12 @@ func TestBasicReadinessOutcomes(t *testing.T) {
 		modules := model.ModuleStatus{
 			EmulationInstalled: true, EmulationCompatible: true, ControllerState: "idle",
 		}
-		status := deriveStatus(hypervisorCPU, supportedKernel, model.PathHypervisor, modules, linuwux, nil)
+		status := deriveStatus(hypervisorCPU, supportedKernel, model.CompatibilityPathHypervisor, modules, linuwux, nil)
 		if status.Status != model.StatusHypervisorReady {
 			t.Fatalf("got %s, want %s", status.Status, model.StatusHypervisorReady)
 		}
 		assertCheckOK(t, status.Checks, "emulation-module")
-		assertCheckOK(t, status.Checks, "linuwux")
+		assertCheckOK(t, status.Checks, "runtime")
 	})
 
 	t.Run("pending verification is not ready even when signature metadata is present", func(t *testing.T) {
@@ -190,7 +190,7 @@ func TestBasicReadinessOutcomes(t *testing.T) {
 			EmulationInstalled: true, EmulationCompatible: true, SignaturePresent: true,
 			VerificationState: model.ModuleVerificationPending, ControllerState: "idle",
 		}
-		status := deriveStatus(hypervisorCPU, supportedKernel, model.PathHypervisor, modules, linuwux, nil)
+		status := deriveStatus(hypervisorCPU, supportedKernel, model.CompatibilityPathHypervisor, modules, linuwux, nil)
 		if status.Status != model.StatusSetupRequired || findCheck(status.Checks, "emulation-module").OK {
 			t.Fatalf("pending module was treated as ready: %+v", status)
 		}
@@ -204,21 +204,21 @@ func TestBasicReadinessOutcomes(t *testing.T) {
 			EmulationInstalled: true, EmulationCompatible: true, SignaturePresent: false,
 			VerificationState: model.ModuleVerificationVerified, ControllerState: "idle",
 		}
-		status := deriveStatus(hypervisorCPU, supportedKernel, model.PathHypervisor, modules, linuwux, nil)
+		status := deriveStatus(hypervisorCPU, supportedKernel, model.CompatibilityPathHypervisor, modules, linuwux, nil)
 		if status.Status != model.StatusHypervisorReady {
 			t.Fatalf("verified module was not ready: %+v", status)
 		}
 	})
 
 	t.Run("key rejection receives signing remediation but generic failures do not", func(t *testing.T) {
-		keyRejected := deriveStatus(hypervisorCPU, supportedKernel, model.PathHypervisor, model.ModuleStatus{
+		keyRejected := deriveStatus(hypervisorCPU, supportedKernel, model.CompatibilityPathHypervisor, model.ModuleStatus{
 			EmulationInstalled: true, EmulationCompatible: true, VerificationState: model.ModuleVerificationFailed,
 			VerificationClass: model.ModuleVerificationKeyRejected, VerificationDetail: "Required key not available", ControllerState: "idle",
 		}, linuwux, nil)
 		if !strings.Contains(findCheck(keyRejected.Checks, "emulation-module").Remedy, "MOK") {
 			t.Fatal("key rejection did not receive key enrollment guidance")
 		}
-		generic := deriveStatus(hypervisorCPU, supportedKernel, model.PathHypervisor, model.ModuleStatus{
+		generic := deriveStatus(hypervisorCPU, supportedKernel, model.CompatibilityPathHypervisor, model.ModuleStatus{
 			EmulationInstalled: true, EmulationCompatible: true, VerificationState: model.ModuleVerificationFailed,
 			VerificationClass: model.ModuleVerificationGenericFailure, VerificationDetail: "Operation not permitted", ControllerState: "idle",
 		}, linuwux, nil)
@@ -232,18 +232,18 @@ func TestBasicReadinessOutcomes(t *testing.T) {
 			Vendor: "GenuineIntel", Architecture: "intel-gen4", Generation: "Intel 4th generation",
 			Supported: true, CPUIDFaultFlag: true,
 		}
-		status := deriveStatus(cpu, supportedKernel, model.PathNative, model.ModuleStatus{ControllerState: "idle"}, model.ProtonStatus{}, nil)
+		status := deriveStatus(cpu, supportedKernel, model.CompatibilityPathNative, model.ModuleStatus{ControllerState: "idle"}, model.ProtonStatus{}, nil)
 		if status.Status != model.StatusSetupRequired {
 			t.Fatalf("got %s, want %s", status.Status, model.StatusSetupRequired)
 		}
-		assertCheckRemedy(t, status.Checks, "linuwux")
+		assertCheckRemedy(t, status.Checks, "runtime")
 	})
 
 	t.Run("incompatible module requires setup", func(t *testing.T) {
 		modules := model.ModuleStatus{
 			EmulationInstalled: true, EmulationCompatible: false, ControllerState: "idle",
 		}
-		status := deriveStatus(hypervisorCPU, supportedKernel, model.PathHypervisor, modules, linuwux, nil)
+		status := deriveStatus(hypervisorCPU, supportedKernel, model.CompatibilityPathHypervisor, modules, linuwux, nil)
 		if status.Status != model.StatusSetupRequired {
 			t.Fatalf("got %s, want %s", status.Status, model.StatusSetupRequired)
 		}
@@ -254,7 +254,7 @@ func TestBasicReadinessOutcomes(t *testing.T) {
 		modules := model.ModuleStatus{
 			EmulationInstalled: true, EmulationCompatible: true, SigningRequired: true, ControllerState: "idle",
 		}
-		status := deriveStatus(hypervisorCPU, supportedKernel, model.PathHypervisor, modules, linuwux, nil)
+		status := deriveStatus(hypervisorCPU, supportedKernel, model.CompatibilityPathHypervisor, modules, linuwux, nil)
 		if status.Status != model.StatusSetupRequired {
 			t.Fatalf("got %s, want %s", status.Status, model.StatusSetupRequired)
 		}
@@ -262,7 +262,7 @@ func TestBasicReadinessOutcomes(t *testing.T) {
 	})
 }
 
-func TestLinUwUxMethodReadiness(t *testing.T) {
+func TestRuntimeMethodReadiness(t *testing.T) {
 	cpu := model.CPUStatus{
 		Vendor: "GenuineIntel", Architecture: "intel-gen4", Generation: "Intel 4th generation",
 		Supported: true, CPUIDFaultFlag: true,
@@ -270,43 +270,51 @@ func TestLinUwUxMethodReadiness(t *testing.T) {
 	kernel := model.KernelStatus{Release: "6.10.0", Major: 6, Minor: 10, Supported: true}
 	modules := model.ModuleStatus{ControllerState: "idle"}
 	proton := model.ProtonStatus{Found: true, Tools: []string{"GE-Proton-LinUwUx"}}
-	runtimeAvailable := model.RuntimeStatus{
-		Supported: true, Available: true, State: model.RuntimeStateAvailable,
+	linuwuxAvailable := model.RuntimeStatus{
+		State: model.RuntimeStateAvailable,
 	}
-	runtimeAbsent := model.RuntimeStatus{Supported: true, State: model.RuntimeStateAbsent}
-	runtimeInvalid := model.RuntimeStatus{Supported: true, State: model.RuntimeStateInvalid, Detail: "library missing"}
+	artituxAvailable := model.RuntimeStatus{
+		State: model.RuntimeStateAvailable,
+	}
+	runtimeAbsent := model.RuntimeStatus{State: model.RuntimeStateAbsent}
+	runtimeInvalid := model.RuntimeStatus{State: model.RuntimeStateInvalid, Detail: "library missing"}
 
 	tests := []struct {
-		name          string
-		proton        model.ProtonStatus
-		runtime       model.RuntimeStatus
-		wantReady     bool
-		wantRuntimeOK bool
+		name               string
+		proton             model.ProtonStatus
+		linuwuxRuntime     model.RuntimeStatus
+		artituxRuntime     model.RuntimeStatus
+		wantReady          bool
+		wantLinUwUxRuntime bool
 	}{
-		{"proton only", proton, runtimeAbsent, true, false},
-		{"runtime only", model.ProtonStatus{}, runtimeAvailable, true, true},
-		{"both methods", proton, runtimeAvailable, true, true},
-		{"invalid runtime with proton", proton, runtimeInvalid, true, false},
-		{"neither", model.ProtonStatus{}, runtimeAbsent, false, false},
-		{"invalid runtime only", model.ProtonStatus{}, runtimeInvalid, false, false},
+		{"proton only", proton, runtimeAbsent, runtimeAbsent, true, false},
+		{"LinUwUx runtime only", model.ProtonStatus{}, linuwuxAvailable, runtimeAbsent, true, true},
+		{"Artitux runtime only", model.ProtonStatus{}, runtimeAbsent, artituxAvailable, true, false},
+		{"all methods", proton, linuwuxAvailable, artituxAvailable, true, true},
+		{"invalid runtime with proton", proton, runtimeInvalid, runtimeAbsent, true, false},
+		{"neither", model.ProtonStatus{}, runtimeAbsent, runtimeAbsent, false, false},
+		{"invalid runtime only", model.ProtonStatus{}, runtimeInvalid, runtimeInvalid, false, false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			status := deriveStatusWithRuntime(cpu, kernel, model.PathNative, modules, test.proton, test.runtime, nil)
+			status := deriveStatusWithRuntimes(cpu, kernel, model.CompatibilityPathNative, modules, test.proton, test.linuwuxRuntime, test.artituxRuntime, nil)
 			if got := status.Status == model.StatusNativeReady; got != test.wantReady {
 				t.Fatalf("status = %s", status.Status)
 			}
-			if status.LinUwUx.Runtime.Available != test.wantRuntimeOK {
-				t.Fatalf("LinUwUx status = %+v", status.LinUwUx)
+			if (status.LinUwUxRuntime.State == model.RuntimeStateAvailable) != test.wantLinUwUxRuntime {
+				t.Fatalf("LinUwUx status = %+v", status.LinUwUxRuntime)
 			}
-			if findCheck(status.Checks, "linuwux").OK != test.wantReady {
-				t.Fatalf("composite check = %+v", findCheck(status.Checks, "linuwux"))
+			if status.ArtituxRuntime.State != test.artituxRuntime.State {
+				t.Fatalf("Artitux status = %+v", status.ArtituxRuntime)
+			}
+			if findCheck(status.Checks, "runtime").OK != test.wantReady {
+				t.Fatalf("composite check = %+v", findCheck(status.Checks, "runtime"))
 			}
 		})
 	}
 }
 
-func TestInspectProtonRejectsUnpatchedSunsetSLR(t *testing.T) {
+func TestProtonStatusRejectsUnpatchedSunsetSLR(t *testing.T) {
 	steamRoot := t.TempDir()
 	toolsRoot := filepath.Join(steamRoot, "compatibilitytools.d")
 	writeInstalledProtonFixture(t, toolsRoot, "proton-sunset-slr")
@@ -315,7 +323,7 @@ func TestInspectProtonRejectsUnpatchedSunsetSLR(t *testing.T) {
 	}
 	writeInstalledProtonFixture(t, toolsRoot, "GE-Proton11-1-LinUwUx")
 
-	status := (&Inspector{Reader: OSReader{}, Paths: Paths{SteamRoots: []string{steamRoot}}}).inspectProton()
+	status := (&Inspector{Reader: OSReader{}, Paths: Paths{SteamRoots: []string{steamRoot}}}).protonStatus()
 	if !status.Found {
 		t.Fatal("expected LinUwUx Proton to be detected")
 	}
@@ -327,7 +335,7 @@ func TestInspectProtonRejectsUnpatchedSunsetSLR(t *testing.T) {
 	}
 }
 
-func TestInspectProtonReportsIncompleteLinUwUxCandidate(t *testing.T) {
+func TestProtonStatusReportsIncompleteLinUwUxCandidate(t *testing.T) {
 	steamRoot := t.TempDir()
 	toolsRoot := filepath.Join(steamRoot, "compatibilitytools.d")
 	writeInstalledProtonFixture(t, toolsRoot, "Incomplete-LinUwUx")
@@ -335,7 +343,7 @@ func TestInspectProtonReportsIncompleteLinUwUxCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status := (&Inspector{Reader: OSReader{}, Paths: Paths{SteamRoots: []string{steamRoot}}}).inspectProton()
+	status := (&Inspector{Reader: OSReader{}, Paths: Paths{SteamRoots: []string{steamRoot}}}).protonStatus()
 	if status.Found || len(status.Tools) != 0 || len(status.Invalid) != 1 {
 		t.Fatalf("unexpected Proton status: %+v", status)
 	}
@@ -347,7 +355,7 @@ func TestInspectProtonReportsIncompleteLinUwUxCandidate(t *testing.T) {
 func TestRecoveryStateWinsOverSetupState(t *testing.T) {
 	cpu := model.CPUStatus{Vendor: "AuthenticAMD", Architecture: "zen2", Generation: "AMD Zen 2", Supported: true}
 	kernel := model.KernelStatus{Release: "6.10", Major: 6, Minor: 10, Supported: true}
-	status := deriveStatus(cpu, kernel, model.PathHypervisor, model.ModuleStatus{ControllerState: "recovery-required"}, model.ProtonStatus{}, nil)
+	status := deriveStatus(cpu, kernel, model.CompatibilityPathHypervisor, model.ModuleStatus{ControllerState: "recovery-required"}, model.ProtonStatus{}, nil)
 	if status.Status != model.StatusRecovery {
 		t.Fatalf("got %s", status.Status)
 	}

@@ -9,8 +9,8 @@ import (
 	"slices"
 	"sync"
 
-	"hv-launcher/internal/linuwux"
 	"hv-launcher/internal/model"
+	"hv-launcher/internal/runtimes"
 )
 
 const CurrentVersion = 1
@@ -54,37 +54,26 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 
-	if err := json.Unmarshal(data, &s.doc); err != nil {
+	var document model.ConfigDocument
+	if err := json.Unmarshal(data, &document); err != nil {
 		return nil, fmt.Errorf("decode config: %w", err)
 	}
-	changed, err := s.migrate()
-	if err != nil {
+	if err := s.load(document); err != nil {
 		return nil, err
-	}
-
-	if changed {
-		if err := s.saveLocked(); err != nil {
-			return nil, fmt.Errorf("persist upgraded config: %w", err)
-		}
 	}
 	return s, nil
 }
 
-func (s *Store) migrate() (bool, error) {
-	if s.doc.Version > CurrentVersion {
-		return false, fmt.Errorf("config version %d is newer than supported version %d", s.doc.Version, CurrentVersion)
+func (s *Store) load(document model.ConfigDocument) error {
+	if document.Version != CurrentVersion {
+		return fmt.Errorf("config version %d is not supported; expected %d", document.Version, CurrentVersion)
+	}
+	if document.Games == nil {
+		return errors.New("config games map is missing")
 	}
 
-	changed := false
-	if s.doc.Games == nil {
-		s.doc.Games = map[string]model.ManagedGame{}
-		changed = true
-	}
-	if s.doc.Version == 0 {
-		s.doc.Version = CurrentVersion
-		changed = true
-	}
-	return changed, nil
+	s.doc = document
+	return nil
 }
 
 func (s *Store) Snapshot() model.ConfigDocument {
@@ -108,10 +97,7 @@ func (s *Store) Game(appID string) (model.ManagedGame, bool) {
 }
 
 func (s *Store) PutGame(game model.ManagedGame) error {
-	if game.Mode != "" && !game.Mode.Valid() {
-		return fmt.Errorf("invalid LinUwUx mode %q", game.Mode)
-	}
-	if err := linuwux.ValidateParams(game.Mode.ResolveLegacyMode(), game.Params); err != nil {
+	if err := runtimes.ValidateParams(game.Mode, game.Params); err != nil {
 		return err
 	}
 	game.Params = slices.Clone(game.Params)

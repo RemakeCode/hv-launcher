@@ -20,8 +20,8 @@ import (
 	"hv-launcher/internal/hypervisor"
 	"hv-launcher/internal/jobs"
 	"hv-launcher/internal/linuwux/proton"
-	linuwuxruntime "hv-launcher/internal/linuwux/runtime"
 	backendlogger "hv-launcher/internal/logger"
+	"hv-launcher/internal/runtimes"
 	"hv-launcher/internal/server"
 	"hv-launcher/internal/shortcuts"
 	"hv-launcher/internal/steamprocess"
@@ -32,8 +32,10 @@ import (
 
 func main() {
 	logger := backendlogger.Configure(os.Stdout)
+
 	if err := run(os.Args[1:]); err != nil {
 		logger.Error("hv-launcher failed", "error", err)
+
 		var exitError *exec.ExitError
 		if errors.As(err, &exitError) {
 			os.Exit(exitError.ExitCode())
@@ -46,12 +48,14 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return serveBackend()
 	}
+
 	switch args[0] {
 	case "run":
 		return runWrapped(args[1:])
 	case proton.WorkerCommand:
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
+
 		return proton.RunWorker(ctx, os.Stdin, os.Stdout)
 	default:
 		return fmt.Errorf("unknown command %q (expected run, %s, or no command)", args[0], proton.WorkerCommand)
@@ -99,22 +103,24 @@ func serveBackend() error {
 	if err != nil {
 		return fmt.Errorf("open configuration: %w", err)
 	}
+
 	logger.Info("configuration ready", "directory", dataDir)
 	verificationStore := cpuidmodule.NewVerificationStore(filepath.Join(dataDir, "cpuid-module-outcome.json"))
 	setupJobs := jobs.NewCoordinator()
 
-	executable, err := os.Executable()
+	hvLauncherExecPath, err := os.Executable()
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve HV Launcher executable: %w", err)
 	}
 
-	protonWorker, err := proton.NewWorkerClient(executable, userHome, int(userStat.Uid), int(userStat.Gid))
+	protonWorker, err := proton.NewWorkerClient(hvLauncherExecPath, userHome, int(userStat.Uid), int(userStat.Gid))
 	if err != nil {
 		return fmt.Errorf("configure unprivileged LinUwUx Proton worker: %w", err)
 	}
-	runtimeInspector, err := linuwuxruntime.NewInspector(userHome)
+
+	runtimeInspector, err := runtimes.NewInspector(userHome)
 	if err != nil {
-		return fmt.Errorf("configure LinUwUx runtime inspection: %w", err)
+		return fmt.Errorf("configure runtime inspection: %w", err)
 	}
 
 	kernelData, err := os.ReadFile("/proc/sys/kernel/osrelease")
@@ -143,15 +149,16 @@ func serveBackend() error {
 	inspector := system.NewInspector(userHome)
 	inspector.VerificationStore = verificationStore
 	inspector.Runtime = runtimeInspector
+
 	installer := cpuidmodule.NewInstaller(cpuidmodule.DefaultPreflightPaths(), cpuidmodule.ExecPackageCommandRunner{})
 	installer.Verifier = controller.TestModule
 
 	svc, err := server.New(server.Options{
 		Config:    store,
 		Inspector: inspector,
-		Manager: &shortcuts.Manager{
-			Store: store, WrapperPath: executable,
-			RuntimePath: filepath.Join(userHome, ".local", "bin", "linuwux"),
+		Shortcuts: &shortcuts.ShortcutManager{
+			Store:              store,
+			HVLauncherExecPath: hvLauncherExecPath,
 		},
 		Controller:      controller,
 		Logger:          logger,
@@ -181,6 +188,7 @@ func runningManagedShortcuts(store *config.Store, reader system.Reader) map[stri
 	for _, id := range steamprocess.ResolveRunningShortcutIDs(reader, "/proc", enabled) {
 		running[id] = true
 	}
+
 	return running
 }
 
