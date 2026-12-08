@@ -81,10 +81,10 @@ describe("readiness workspace state", () => {
   it("selects an outstanding check without starting a mutation", () => {
     const checks = [
       { id: "cpu", ok: true, label: "CPU", detail: "ready" },
-      { id: "linuwux", ok: false, label: "LinUwUx integration", detail: "missing" },
+      { id: "runtime", ok: false, label: "Launch method availability", detail: "missing" },
     ];
-    expect(initialReadinessSelection(checks)).toBe("linuwux");
-    expect(readinessDetailKind(checks[1])).toBe("linuwux");
+    expect(initialReadinessSelection(checks)).toBe("runtime");
+    expect(readinessDetailKind(checks[1])).toBe("runtime");
   });
 
   it("keeps setup-related checks in the workspace and leaves CPU and kernel in the QAM", () => {
@@ -94,25 +94,25 @@ describe("readiness workspace state", () => {
       { id: "umip", ok: true, label: "UMIP", detail: "disabled" },
       { id: "cpuid-fault", ok: true, label: "Native CPUID faulting", detail: "available" },
       { id: "emulation-module", ok: false, label: "CPUID module", detail: "missing" },
-      { id: "linuwux", ok: false, label: "LinUwUx integration", detail: "missing" },
+      { id: "runtime", ok: false, label: "Launch method availability", detail: "missing" },
     ];
 
     expect(readinessWorkspaceChecks(checks).map((check) => check.id)).toEqual([
       "umip",
       "emulation-module",
-      "linuwux",
+      "runtime",
     ]);
   });
 
   it("maps Decky sidebar links back to the selected readiness check", () => {
     const checks = [
       { id: "cpu", ok: true, label: "CPU", detail: "Zen 3" },
-      { id: "linuwux", ok: false, label: "LinUwUx integration", detail: "missing" },
+      { id: "runtime", ok: false, label: "Launch method availability", detail: "missing" },
     ];
     const route = "/hv-launcher/readiness";
 
-    expect(readinessPageLink(route, "linuwux")).toBe("/hv-launcher/readiness?check=linuwux");
-    expect(readinessSelectionFromPage(readinessPageLink(route, "linuwux"), route, checks)).toBe("linuwux");
+    expect(readinessPageLink(route, "runtime")).toBe("/hv-launcher/readiness?check=runtime");
+    expect(readinessSelectionFromPage(readinessPageLink(route, "runtime"), route, checks)).toBe("runtime");
     expect(readinessSelectionFromPage("/another-route", route, checks)).toBeUndefined();
   });
 

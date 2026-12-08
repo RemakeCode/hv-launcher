@@ -50,28 +50,28 @@ export interface SystemStatus {
     controllerState: string;
   };
   proton: ProtonStatus;
-  linuwux?: LinUwUxStatus;
+  linuwuxRuntime?: RuntimeStatus;
+  artitux?: RuntimeStatus;
   checks: Check[];
 }
 
-export type LinUwUxMode = 'proton' | 'runtime';
-export type LinUwUxParam =
+export type LaunchMode = 'proton' | 'linuwux-runtime' | 'artitux-runtime';
+export type LinUwUxParamName =
   'PROTON_AVX' | 'LINUWUX_SYSCALL_HACK' | 'LINUWUX_LEGACY_PROFILE' | 'LINUWUX_WIN32U_FREE_GUARD';
-export type RuntimeState = 'absent' | 'available' | 'invalid' | 'unsupported';
+export type ArtituxParamName = 'ARTITUX_CPU_CAP' | 'ARTITUX_STEAM_IDS' | 'ARTITUX_WIN32U_FREE_GUARD';
+export type RuntimeParamName = LinUwUxParamName | ArtituxParamName;
 
-export interface RuntimeStatus {
-  supported: boolean;
-  available: boolean;
-  state: RuntimeState;
-  path: string;
-  libraryPath: string;
-  detail?: string;
+export interface RuntimeParam {
+  name: RuntimeParamName;
+  value: 0 | 1;
 }
 
-export interface LinUwUxStatus {
-  available: boolean;
-  proton: ProtonStatus;
-  runtime: RuntimeStatus;
+export type RuntimeState = 'absent' | 'available' | 'invalid';
+
+export interface RuntimeStatus {
+  state: RuntimeState;
+  path: string;
+  detail?: string;
 }
 
 export type ModuleVerificationState = 'pending' | 'verified' | 'failed';
@@ -104,8 +104,8 @@ export interface ManagedGame {
   originalLaunch: string;
   managedLaunch: string;
   wrapperPath: string;
-  mode?: LinUwUxMode;
-  params?: LinUwUxParam[];
+  mode?: LaunchMode;
+  params?: RuntimeParam[];
 }
 
 export interface Configuration {
@@ -117,7 +117,7 @@ export interface ManageResponse {
   appId: string;
   managedLaunch: string;
   wrapperPath: string;
-  mode: LinUwUxMode;
+  mode: LaunchMode;
 }
 
 export type DisplayState = 'idle' | 'launching' | 'running' | 'stopping';

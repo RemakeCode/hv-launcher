@@ -22,12 +22,11 @@ import { readinessError, shouldShowShortcutManagement } from '@/shortcut-managem
 import {
   aggregateReadinessState,
   kvmReadinessState,
-  managerReadinessState,
+  controllerReadinessState,
   pathReadinessState,
   ReadinessItem,
   readinessColor
 } from '@/readiness/readiness-item';
-import { getQAMVisualFixture } from '@/readiness/visual-fixtures';
 import { logger } from '@/shared/logger';
 import { LoadingSpinner } from '@/shared/loading-spinner';
 import { setupEventStore } from '@/setup-events';
@@ -42,12 +41,12 @@ const checkIcons: Record<string, IconType> = {
   umip: FaShieldAlt,
   'cpuid-fault': FaFingerprint,
   'emulation-module': FaPuzzlePiece,
-  linuwux: FaWineBottle
+  runtime: FaWineBottle
 };
 
 const checkTitles: Record<string, string> = {
   'emulation-module': 'CPUID module',
-  linuwux: 'LinUwUx integration'
+  runtime: 'Launch method availability'
 };
 
 const aggregateIcons: Record<AggregateStatus, IconType> = {
@@ -94,14 +93,16 @@ function checkDetail(check: Check, status: SystemStatus): ReactNode {
   if (status.status === 'recovery-required' && check.id === 'emulation-module') {
     return 'Module ownership recovery is required before CPUID readiness can be evaluated.';
   }
-  if (check.id === 'linuwux') {
-    const protonBuilds = (status.linuwux?.proton ?? status.proton).tools.length;
-    const runtimeAvailable = status.linuwux?.runtime?.available === true;
-    if (protonBuilds > 0 || runtimeAvailable) {
+  if (check.id === 'runtime') {
+    const protonBuilds = status.proton.tools.length;
+    const linuwuxRuntime = status.linuwuxRuntime?.state === 'available';
+    const artituxRuntime = status.artitux?.state === 'available';
+    if (protonBuilds > 0 || linuwuxRuntime || artituxRuntime) {
       return (
         <>
           {protonBuilds > 0 && <div>{protonBuildSummary(protonBuilds)}</div>}
-          {runtimeAvailable && <div>LinUwUx runtime installed</div>}
+          {linuwuxRuntime && <div>LinUwUx runtime installed</div>}
+          {artituxRuntime && <div>Artitux runtime installed</div>}
         </>
       );
     }
@@ -138,10 +139,7 @@ export function ReadinessContent() {
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const fixture = getQAMVisualFixture();
-      const [nextStatus, nextConfiguration] = fixture
-        ? [fixture.status, fixture.configuration]
-        : await Promise.all([getStatus(), getConfiguration()]);
+      const [nextStatus, nextConfiguration] = await Promise.all([getStatus(), getConfiguration()]);
       setStatus(nextStatus);
       setConfiguration(nextConfiguration);
       setError('');
@@ -164,7 +162,7 @@ export function ReadinessContent() {
 
   if (!status || !configuration) {
     return (
-      <PanelSection title="System readiness">
+      <PanelSection title="Readiness">
         <style>{qamStyles}</style>
         <div className='hv-qam-loading'>{error || <LoadingSpinner />}</div>
         {error && (
@@ -191,7 +189,7 @@ export function ReadinessContent() {
       : status.modules.controllerState === 'idle'
         ? 'Not loaded; no transition needed'
         : `Not loaded while ${humanizeState(status.modules.controllerState)}`;
-  const managerRecovery = status.modules.controllerState === 'recovery-required';
+  const controllerRecoveryRequired = status.modules.controllerState === 'recovery-required';
 
   return (
     <PanelSection title="Readiness check">
@@ -215,7 +213,7 @@ export function ReadinessContent() {
             title: checkTitles[check.id] ?? check.label,
             detail: checkDetail(check, status),
             state: check.ok ? 'success' : 'error',
-            remedy: !check.ok && !managerRecovery ? check.remedy : undefined
+            remedy: !check.ok && !controllerRecoveryRequired ? check.remedy : undefined
           }}
         />
       ))}
@@ -231,10 +229,10 @@ export function ReadinessContent() {
       <ReadinessItem
         icon={FaCogs}
         item={{
-          title: 'Hypervisor manager',
+          title: 'Hypervisor controller',
           detail: humanizeState(status.modules.controllerState),
-          state: managerReadinessState(status.modules.controllerState),
-          remedy: managerRecovery
+          state: controllerReadinessState(status.modules.controllerState),
+          remedy: controllerRecoveryRequired
             ? 'Module ownership is ambiguous. Restore KVM manually, then restart the plugin before launching managed games.'
             : undefined
         }}

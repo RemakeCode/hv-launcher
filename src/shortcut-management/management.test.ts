@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   availableModes,
   effectiveGameMode,
-  shortcuts,
+  paramDefinitions,
+  selectedRuntimeParams,
+  groupShortcutsByManagement,
   isModeAvailable,
   shouldShowShortcutManagement
 } from '@/shortcut-management/management';
@@ -35,7 +37,7 @@ function game(overrides: Partial<Game>): Game {
 
 describe('Shortcut management model', () => {
   it('filters native apps and groups shortcuts deterministically without a search model', () => {
-    const sections = shortcuts([
+    const sections = groupShortcutsByManagement([
       game({ appId: '3', name: 'Zulu', enabled: false }),
       game({ appId: '2', name: 'Alpha', enabled: true }),
       game({ appId: '4', name: 'Beta', enabled: false }),
@@ -59,26 +61,57 @@ describe('Shortcut management model', () => {
 
   it('offers management on a native path when the runtime is available', () => {
     expect(shouldShowShortcutManagement(methodStatus(false, true), emptyConfiguration)).toBe(true);
+    expect(shouldShowShortcutManagement(methodStatus(false, false, true), emptyConfiguration)).toBe(true);
   });
 
   it('exposes only installed method choices', () => {
     expect(effectiveGameMode(managedConfiguration, '12')).toBe('proton');
     expect(availableModes(methodStatus(true, false))).toEqual(['proton']);
-    expect(availableModes(methodStatus(false, true))).toEqual(['runtime']);
-    expect(availableModes(methodStatus(true, true))).toEqual(['proton', 'runtime']);
+    expect(availableModes(methodStatus(false, true))).toEqual(['linuwux-runtime']);
+    expect(availableModes(methodStatus(false, false, true))).toEqual(['artitux-runtime']);
+    expect(availableModes(methodStatus(true, true, true))).toEqual([
+      'proton',
+      'linuwux-runtime',
+      'artitux-runtime'
+    ]);
   });
 
   it('keeps Proton management available with an older backend status response', () => {
     const status = methodStatus(true, false);
-    delete status.linuwux;
+    delete status.linuwuxRuntime;
+    delete status.artitux;
 
     expect(isModeAvailable(status, 'proton')).toBe(true);
-    expect(isModeAvailable(status, 'runtime')).toBe(false);
+    expect(isModeAvailable(status, 'linuwux-runtime')).toBe(false);
+    expect(isModeAvailable(status, 'artitux-runtime')).toBe(false);
     expect(availableModes(status)).toEqual(['proton']);
     expect(shouldShowShortcutManagement(status, managedConfiguration)).toBe(true);
 
     status.proton.found = false;
     expect(availableModes(status)).toEqual([]);
+  });
+
+  it('sends numeric settings and omits Artitux detection overrides', () => {
+    const definitions = paramDefinitions('artitux-runtime');
+    expect(
+      selectedRuntimeParams(definitions, {
+        ARTITUX_VBS20: 1,
+        ARTITUX_XCR0: 0,
+        ARTITUX_UMIP: 0,
+        ARTITUX_CPU_CAP: 0,
+        ARTITUX_WIN32U_FREE_GUARD: 1
+      })
+    ).toEqual([
+      { name: 'ARTITUX_CPU_CAP', value: 0 },
+      { name: 'ARTITUX_WIN32U_FREE_GUARD', value: 1 }
+    ]);
+    expect(paramDefinitions('proton')).toEqual([]);
+    expect(paramDefinitions('linuwux-runtime').map(({ name }) => name)).toEqual([
+      'PROTON_AVX',
+      'LINUWUX_SYSCALL_HACK',
+      'LINUWUX_LEGACY_PROFILE',
+      'LINUWUX_WIN32U_FREE_GUARD'
+    ]);
   });
 
   it('does not expose management for stale native-app records', () => {
@@ -92,7 +125,7 @@ describe('Shortcut management model', () => {
   });
 });
 
-function methodStatus(proton: boolean, runtime: boolean): SystemStatus {
+function methodStatus(proton: boolean, linuwuxRuntime: boolean, artituxRuntime = false): SystemStatus {
   return {
     status: 'native-ready',
     path: 'native',
@@ -120,16 +153,13 @@ function methodStatus(proton: boolean, runtime: boolean): SystemStatus {
       controllerState: 'idle'
     },
     proton: { found: proton, tools: proton ? ['LinUwUx Proton'] : [] },
-    linuwux: {
-      available: proton || runtime,
-      proton: { found: proton, tools: proton ? ['LinUwUx Proton'] : [] },
-      runtime: {
-        supported: true,
-        available: runtime,
-        state: runtime ? 'available' : 'absent',
-        path: '/home/deck/.local/bin/linuwux',
-        libraryPath: '/home/deck/.local/share/linuwux/LinUwUx.so'
-      }
+    linuwuxRuntime: {
+      state: linuwuxRuntime ? 'available' : 'absent',
+      path: '/home/deck/.local/bin/linuwux'
+    },
+    artitux: {
+      state: artituxRuntime ? 'available' : 'absent',
+      path: '/home/deck/.local/bin/artitux'
     },
     checks: []
   };

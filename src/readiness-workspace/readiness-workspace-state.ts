@@ -35,7 +35,7 @@ export interface ModuleDraft {
 
 export const emptyModuleDraft: ModuleDraft = { stage: "idle" };
 
-const readinessWorkspaceCheckIds = new Set(["umip", "emulation-module", "linuwux"]);
+const readinessWorkspaceCheckIds = new Set(["umip", "emulation-module", "runtime"]);
 
 export type UMIPDraftAction =
   | { type: "inspection-loaded"; inspection: UMIPInspection }
@@ -183,9 +183,9 @@ export function readinessSelectionFromPage(
   return checks.find((check) => readinessPageLink(route, check.id) === page)?.id;
 }
 
-export function readinessDetailKind(check: Check): "ready" | "manual" | "linuwux" {
+export function readinessDetailKind(check: Check): "ready" | "manual" | "runtime" {
   if (check.ok) return "ready";
-  return check.id === "linuwux" ? "linuwux" : "manual";
+  return check.id === "runtime" ? "runtime" : "manual";
 }
 
 export function isFilePickerCancellation(reason: unknown): boolean {

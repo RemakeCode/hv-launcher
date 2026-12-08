@@ -4,7 +4,7 @@ import type {
   SteamAppOverview,
   SteamAppOverviewRemoteClientData
 } from '@decky/ui/dist/globals/steam-client/App';
-import type { Configuration, Game, LinUwUxMode, LinUwUxParam } from '@/types';
+import type { Configuration, Game, LaunchMode, RuntimeParam } from '@/types';
 import { disableGame, enableGame, getConfiguration, postLifetime } from '@/api';
 
 export interface SteamBridge {
@@ -56,7 +56,7 @@ function detailsStore(): SteamDetailsStore | undefined {
   return window.appDetailsStore;
 }
 
-export function discoverGames(
+export function loadLibraryGames(
   configuration: Configuration,
   store: MaterializedAppStore | undefined = materializedStore()
 ): Game[] {
@@ -96,7 +96,7 @@ export function discoverGames(
   return [...games.values()];
 }
 
-export async function readLaunchValue(
+export async function readLaunchOptions(
   game: Game,
   bridge: SteamBridge = SteamClient,
   store: SteamDetailsStore | undefined = detailsStore()
@@ -134,21 +134,21 @@ export async function readLaunchValue(
   return game.shortcut ? (details.strShortcutLaunchOptions ?? '') : (details.strLaunchOptions ?? '');
 }
 
-export function setLaunchValue(game: Game, value: string, bridge: SteamBridge = SteamClient): void {
+export function setLaunchOptions(game: Game, value: string, bridge: SteamBridge = SteamClient): void {
   if (game.shortcut) bridge.Apps.SetShortcutLaunchOptions(Number(game.appId), value);
   else bridge.Apps.SetAppLaunchOptions(Number(game.appId), value);
 }
 
 export async function enableManagedGame(
   game: Game,
-  mode?: LinUwUxMode,
-  params: LinUwUxParam[] = [],
+  mode: LaunchMode,
+  params: RuntimeParam[] = [],
   bridge: SteamBridge = SteamClient
 ): Promise<void> {
-  const original = await readLaunchValue(game, bridge);
+  const original = await readLaunchOptions(game, bridge);
   const managed = await enableGame(game.appId, game.name, game.shortcut, original, mode, params);
   try {
-    setLaunchValue(game, managed.managedLaunch, bridge);
+    setLaunchOptions(game, managed.managedLaunch, bridge);
   } catch (error) {
     await disableGame(game.appId);
     throw error;
@@ -163,11 +163,11 @@ export async function disableManagedGame(game: Game, bridge: SteamBridge = Steam
     await disableGame(game.appId);
     return;
   }
-  setLaunchValue(game, record.originalLaunch, bridge);
+  setLaunchOptions(game, record.originalLaunch, bridge);
   try {
     await disableGame(game.appId);
   } catch (error) {
-    setLaunchValue(game, record.managedLaunch, bridge);
+    setLaunchOptions(game, record.managedLaunch, bridge);
     throw error;
   }
 }

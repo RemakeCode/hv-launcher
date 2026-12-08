@@ -89,7 +89,7 @@ export function protonDraftReducer(
   }
 }
 
-export function isSupportedProtonArchive(path: string): boolean {
+export function hasSupportedProtonArchiveSuffix(path: string): boolean {
   const lower = path.toLowerCase();
   return lower.endsWith(".tar.gz") || lower.endsWith(".tgz") || lower.endsWith(".tar.xz");
 }

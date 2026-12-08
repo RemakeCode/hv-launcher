@@ -1,5 +1,6 @@
 import {
   DialogBody,
+  DialogButton,
   DialogHeader,
   DialogControlsSection,
   DialogControlsSectionHeader,
@@ -10,28 +11,27 @@ import {
   NavEntryPositionPreferences,
   Toggle
 } from '@decky/ui';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import { FaChevronDown, FaChevronUp } from 'react-icons/fa';
 import { getConfiguration, getStatus } from '@/api';
 import {
   availableModes,
   effectiveGameMode,
-  shortcuts,
+  launchModeLabel,
+  paramDefinitions,
+  selectedRuntimeParams,
+  groupShortcutsByManagement,
   isModeAvailable,
   shortcutActionError,
-  shortcutDescription
+  shortcutStatusText,
+  type ParamDefinition
 } from '@/shortcut-management/management';
 import { logger } from '@/shared/logger';
 import { LoadingSpinner } from '@/shared/loading-spinner';
-import { disableManagedGame, discoverGames, displayState, enableManagedGame } from '@/steam';
-import type { Configuration, Game, LinUwUxMode, LinUwUxParam, SystemStatus } from '@/types';
+import { disableManagedGame, loadLibraryGames, displayState, enableManagedGame } from '@/steam';
+import type { Configuration, Game, LaunchMode, RuntimeParam, RuntimeParamName, SystemStatus } from '@/types';
 
 const EMPTY_CONFIGURATION: Configuration = { version: 1, games: {} };
-const LINUWUX_PARAMS: { name: LinUwUxParam; tooltip: string }[] = [
-  { name: 'PROTON_AVX', tooltip: 'Enables AVX flags in the runtime’s applicable CPU profile.' },
-  { name: 'LINUWUX_SYSCALL_HACK', tooltip: 'Enables the direct syscall workaround required by some games.' },
-  { name: 'LINUWUX_LEGACY_PROFILE', tooltip: 'Uses the legacy CPU profile and selector-dispatch handling.' },
-  { name: 'LINUWUX_WIN32U_FREE_GUARD', tooltip: 'Protects against duplicate memory frees in win32u.' }
-];
 
 //language=css
 const shortcutManagementStyles = `
@@ -51,8 +51,7 @@ const shortcutManagementStyles = `
   .hv-shortcut-section-title {
     font-size: 14px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    text-transform: none;
     margin-block: 24px 12px;
   }
 
@@ -69,7 +68,18 @@ const shortcutManagementStyles = `
   }
 
   .hv-shortcut-guidance {
-    margin-block-start: 16px;
+    margin-block: 0 8px;
+    padding: 12px 14px;
+    border-radius: 6px;
+    background: rgba(255, 190, 80, 0.1);
+  }
+
+  .hv-shortcut-runtime-options {
+    margin-block: 4px 20px;
+  }
+
+  .hv-shortcut-advanced-options {
+    padding-inline-start: 24px;
   }
 
   .hv-shortcut-summary {
@@ -85,7 +95,7 @@ const shortcutManagementStyles = `
 
   .hv-shortcut-actions {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     flex-shrink: 0;
     gap: 8px;
   }
@@ -94,13 +104,33 @@ const shortcutManagementStyles = `
     flex-shrink: 0;
   }
 
-  .hv-shortcut-actions > :first-child:not(.hv-shortcut-toggle) {
+  .hv-shortcut-actions .hv-shortcut-chip {
+    width: auto;
+    min-width: 0;
+    padding: 8px 14px;
+  }
+
+  .hv-shortcut-mode {
     width: 220px;
+    flex-shrink: 0;
+  }
+
+  .hv-shortcut-chip-content {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .hv-shortcut-actions .hv-shortcut-options-button {
+    min-width: 120px;
   }
 
   .hv-shortcut-toggle {
     display: flex;
     align-items: center;
+    align-self: center;
     flex: 0 0 40px;
   }
 
@@ -115,25 +145,48 @@ const shortcutManagementStyles = `
 
   .hv-shortcut-params {
     display: flex;
-    flex-wrap: wrap;
-    gap: 24px;
+    flex-direction: column;
+    gap: 4px;
   }
 
   .hv-shortcut-param {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
+    padding: 10px 14px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.035);
   }
 
-  .hv-shortcut-param > :last-child {
+  .hv-shortcut-param > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .hv-shortcut-param-name {
+    min-width: 140px;
+  }
+
+  .hv-shortcut-param-key {
+    opacity: 0.55;
+    font-size: 85%;
+  }
+
+  .hv-shortcut-param-switch {
+    margin-inline-start: 12px;
+  }
+
+  .hv-shortcut-param-switch {
     width: 40px;
     flex-shrink: 0;
   }
-`;
 
-function modeLabel(mode: LinUwUxMode): string {
-  return mode === 'runtime' ? 'LinUwUx Runtime' : 'LinUwUx Proton';
-}
+`;
 
 export function ShortcutManagementPage() {
   const [status, setStatus] = useState<SystemStatus>();
@@ -141,11 +194,12 @@ export function ShortcutManagementPage() {
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState('');
   const [configuration, setConfiguration] = useState<Configuration>(EMPTY_CONFIGURATION);
-  const [selections, setSelections] = useState<Record<string, LinUwUxMode>>({});
-  const [params, setParams] = useState<Record<string, LinUwUxParam[]>>({});
+  const [selections, setSelections] = useState<Record<string, LaunchMode>>({});
+  const [params, setParams] = useState<Record<string, Partial<Record<string, RuntimeParam['value']>>>>({});
+  const [openRuntimeOptionsAppId, setOpenRuntimeOptionsAppId] = useState<string>();
 
   const updateGamesFromSteam = useCallback((configuration: Configuration) => {
-    setGames(discoverGames(configuration));
+    setGames(loadLibraryGames(configuration));
   }, []);
 
   const reloadBackendAndLibrary = useCallback(async () => {
@@ -166,9 +220,10 @@ export function ShortcutManagementPage() {
   }, [reloadBackendAndLibrary]);
 
   const defaultMode = status ? (availableModes(status)[0] ?? 'proton') : 'proton';
-  const methodOptions = (['proton', 'runtime'] as const).map((mode) => ({
+  const modes: LaunchMode[] = ['linuwux-runtime', 'proton', 'artitux-runtime'];
+  const methodOptions = modes.map((mode) => ({
     data: mode,
-    label: `${modeLabel(mode)}${status && isModeAvailable(status, mode) ? '' : ' · setup required'}`
+    label: `${launchModeLabel(mode)}${status && isModeAvailable(status, mode) ? '' : ' · setup required'}`
   }));
 
   const toggle = async (game: Game, enabled: boolean) => {
@@ -178,10 +233,11 @@ export function ShortcutManagementPage() {
     try {
       const mode = selections[game.appId] ?? defaultMode;
       if (enabled && !isModeAvailable(status, mode)) {
-        throw new Error(`${modeLabel(mode)} setup is required before enabling this shortcut.`);
+        throw new Error(`${launchModeLabel(mode)} setup is required before enabling this shortcut.`);
       }
       if (enabled) {
-        await enableManagedGame(game, mode, mode === 'runtime' ? (params[game.appId] ?? []) : []);
+        const definitions = paramDefinitions(mode);
+        await enableManagedGame(game, mode, selectedRuntimeParams(definitions, params[game.appId] ?? {}));
       } else {
         await disableManagedGame(game);
         setSelections((current) => {
@@ -204,33 +260,57 @@ export function ShortcutManagementPage() {
     }
   };
 
-  const changeMode = (game: Game, mode: LinUwUxMode) => {
+  const changeMode = (game: Game, mode: LaunchMode) => {
     if (!status || game.enabled || busy !== undefined) return;
+    if (mode === (selections[game.appId] ?? defaultMode)) return;
     if (!isModeAvailable(status, mode)) {
-      setError(`${modeLabel(mode)} setup is required before it can be selected.`);
+      setError(`${launchModeLabel(mode)} setup is required before it can be selected.`);
       return;
     }
     setError('');
+    setOpenRuntimeOptionsAppId(undefined);
     setSelections((current) => ({ ...current, [game.appId]: mode }));
+    setParams((current) => ({ ...current, [game.appId]: {} }));
   };
 
-  const changeParam = (appId: string, param: LinUwUxParam, enabled: boolean) => {
+  const changeParam = (appId: string, param: RuntimeParamName, value?: RuntimeParam['value']) => {
     setParams((current) => {
-      const selectedParams = current[appId] ?? [];
-      return {
-        ...current,
-        [appId]: enabled ? [...selectedParams, param] : selectedParams.filter((name) => name !== param)
-      };
+      const selectedParams = { ...(current[appId] ?? {}) };
+      if (value === undefined) {
+        delete selectedParams[param];
+      } else {
+        selectedParams[param] = value;
+      }
+      return { ...current, [appId]: selectedParams };
     });
   };
 
-  const sections = shortcuts(games);
+  const renderParam = (appId: string, definition: ParamDefinition, values: Partial<Record<string, RuntimeParam['value']>>) => {
+    const value = values[definition.name];
+    return (
+      <div key={definition.name} className='hv-shortcut-param'>
+        <span title={definition.description}>
+          <span className='hv-shortcut-param-name'>{definition.label}</span>
+          <span className='hv-shortcut-param-key'>{definition.name} — {definition.description}</span>
+        </span>
+        <div className='hv-shortcut-param-switch'>
+          <Toggle
+            value={value !== undefined}
+            disabled={busy !== undefined}
+            onChange={(enabled) => changeParam(appId, definition.name, enabled ? definition.value : undefined)}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  const sections = groupShortcutsByManagement(games);
 
   const renderManagedRow = (game: Game) => {
     if (!status) return null;
     const mode = effectiveGameMode(configuration, game.appId);
     const savedParams = configuration.games[game.appId]?.params ?? [];
-    const description = shortcutDescription(game, displayState(game.appId), busy === game.appId);
+    const description = shortcutStatusText(game, displayState(game.appId), busy === game.appId);
 
     return (
       <Field key={game.appId} className='hv-shortcut-item' childrenLayout='below' childrenContainerWidth='max'>
@@ -238,10 +318,10 @@ export function ShortcutManagementPage() {
           <div className='hv-shortcut-name'>
             {game.name}
             <div className='hv-shortcut-summary'>
-              {modeLabel(mode)}
-              {mode === 'runtime' &&
+              {launchModeLabel(mode)}
+              {mode !== 'proton' &&
                 savedParams.length > 0 &&
-                `: ${savedParams.map((param) => `${param}=1`).join(', ')}`}
+                `: ${savedParams.map((param) => `${param.name}=${param.value}`).join(', ')}`}
             </div>
             {description && <div className='hv-shortcut-summary'>{description}</div>}
             {!isModeAvailable(status, mode) && (
@@ -249,6 +329,9 @@ export function ShortcutManagementPage() {
             )}
           </div>
           <div className='hv-shortcut-actions'>
+            <div className='hv-shortcut-mode'>
+              <Dropdown menuLabel='Launch method' rgOptions={methodOptions} selectedOption={mode} disabled />
+            </div>
             <div className='hv-shortcut-toggle'>
               <Toggle value={true} disabled={busy !== undefined} onChange={(enabled) => void toggle(game, enabled)} />
             </div>
@@ -261,12 +344,15 @@ export function ShortcutManagementPage() {
   const renderAvailableRow = (game: Game) => {
     if (!status) return null;
     const selected = selections[game.appId] ?? defaultMode;
-    const selectedParams = params[game.appId] ?? [];
+    const selectedParams = params[game.appId] ?? {};
+    const definitions = paramDefinitions(selected);
+    const enabledParamCount = definitions.filter((definition) => selectedParams[definition.name] !== undefined).length;
     const available = isModeAvailable(status, selected);
-    const description = shortcutDescription(game, displayState(game.appId), busy === game.appId);
+    const description = shortcutStatusText(game, displayState(game.appId), busy === game.appId);
+    const runtimeOptionsOpen = openRuntimeOptionsAppId === game.appId;
     return (
+      <Fragment key={game.appId}>
       <Field
-        key={game.appId}
         className='hv-shortcut-item'
         childrenLayout='below'
         childrenContainerWidth='max'
@@ -276,6 +362,10 @@ export function ShortcutManagementPage() {
           <div className='hv-shortcut-header'>
             <div className='hv-shortcut-name'>
               {game.name}
+              <div className='hv-shortcut-summary'>
+                {launchModeLabel(selected)}
+                {enabledParamCount > 0 && ` · ${enabledParamCount} option${enabledParamCount === 1 ? '' : 's'} selected`}
+              </div>
               {description && <div className='hv-shortcut-summary'>{description}</div>}
               {!available && <div className='hv-shortcut-summary'>Selected method requires setup.</div>}
             </div>
@@ -285,13 +375,21 @@ export function ShortcutManagementPage() {
               flow-children='row'
               navEntryPreferPosition={NavEntryPositionPreferences.MAINTAIN_X}
             >
-              <Dropdown
-                menuLabel='LinUwUx method'
-                rgOptions={methodOptions}
-                selectedOption={selected}
-                disabled={busy !== undefined || game.missing}
-                onChange={(option) => changeMode(game, String(option.data) as LinUwUxMode)}
-              />
+              <div className='hv-shortcut-mode'>
+                <Dropdown
+                  menuLabel='Launch method'
+                  rgOptions={methodOptions}
+                  selectedOption={selected}
+                  disabled={busy !== undefined || game.missing}
+                  onChange={(option) => changeMode(game, String(option.data) as LaunchMode)}
+                />
+              </div>
+              {definitions.length > 0 && (
+                <DialogButton className='hv-shortcut-chip hv-shortcut-options-button' disabled={busy !== undefined}
+                  onClick={() => setOpenRuntimeOptionsAppId(runtimeOptionsOpen ? undefined : game.appId)}>
+                  <span className='hv-shortcut-chip-content'>Options {runtimeOptionsOpen ? <FaChevronUp /> : <FaChevronDown />}</span>
+                </DialogButton>
+              )}
               <div className='hv-shortcut-toggle'>
                 <Toggle
                   value={false}
@@ -301,33 +399,30 @@ export function ShortcutManagementPage() {
               </div>
             </Focusable>
           </div>
-          {selected === 'runtime' && (
-            <>
-              <DialogLabel className='hv-shortcut-guidance'>
-                Optional runtime variables. Only enable these if you understand what they do or your game’s
-                compatibility instructions require them. Leave them off otherwise.
-              </DialogLabel>
-              <Focusable
-                className='hv-shortcut-params'
-                noFocusRing
-                flow-children='row'
-                navEntryPreferPosition={NavEntryPositionPreferences.MAINTAIN_X}
-              >
-                {LINUWUX_PARAMS.map((param) => (
-                  <div key={param.name} className='hv-shortcut-param'>
-                    <span title={param.tooltip}>{param.name}</span>
-                    <Toggle
-                      value={selectedParams.includes(param.name)}
-                      disabled={busy !== undefined || game.missing}
-                      onChange={(enabled) => changeParam(game.appId, param.name, enabled)}
-                    />
-                  </div>
-                ))}
-              </Focusable>
-            </>
-          )}
         </Focusable>
       </Field>
+          {definitions.length > 0 && runtimeOptionsOpen && (
+            <>
+              <div className='hv-shortcut-runtime-options'>
+                <DialogLabel className='hv-shortcut-guidance'>
+                  Only change these options if the game’s compatibility instructions require them.
+                </DialogLabel>
+                {runtimeOptionsOpen && (
+                  <div className='hv-shortcut-advanced-options'>
+                    <Focusable
+                      className='hv-shortcut-params'
+                      noFocusRing
+                      flow-children='column'
+                      navEntryPreferPosition={NavEntryPositionPreferences.MAINTAIN_X}
+                    >
+                      {definitions.map((definition) => renderParam(game.appId, definition, selectedParams))}
+                    </Focusable>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+      </Fragment>
     );
   };
 
@@ -345,13 +440,13 @@ export function ShortcutManagementPage() {
           <>
             {status.status !== 'hypervisor-ready' && status.status !== 'native-ready' && (
               <Field
-                label='System readiness'
+                label='Readiness'
                 description='Readiness affects game launch, not shortcut configuration.'
               />
             )}
             <DialogControlsSection>
               <DialogControlsSectionHeader className='hv-shortcut-section-title'>
-                Managed shortcuts
+                Managed
               </DialogControlsSectionHeader>
               {sections.managed.length > 0 ? (
                 sections.managed.map(renderManagedRow)
@@ -362,7 +457,7 @@ export function ShortcutManagementPage() {
 
             <DialogControlsSection>
               <DialogControlsSectionHeader className='hv-shortcut-section-title'>
-                Available shortcuts
+                Available
               </DialogControlsSectionHeader>
               {sections.available.length > 0 ? (
                 sections.available.map(renderAvailableRow)

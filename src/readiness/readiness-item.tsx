@@ -94,7 +94,7 @@ export function kvmReadinessState(modules: SystemStatus['modules']): ReadinessSt
   return modules.controllerState === 'idle' ? 'success' : 'active';
 }
 
-export function managerReadinessState(state: string): ReadinessState {
+export function controllerReadinessState(state: string): ReadinessState {
   if (state === 'recovery-required') return 'error';
   if (state === 'idle') return 'success';
   return 'active';

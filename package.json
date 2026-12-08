@@ -19,7 +19,6 @@
     "@commitlint/config-conventional": "^21.2.0",
     "@decky/rollup": "^1.0.2",
     "@decky/ui": "^4.11.0",
-    "@rollup/plugin-replace": "^5.0.7",
     "@semantic-release/changelog": "6.0.3",
     "@semantic-release/exec": "7.1.0",
     "@semantic-release/git": "10.0.1",

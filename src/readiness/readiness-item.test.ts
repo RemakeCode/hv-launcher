@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   kvmReadinessState,
-  managerReadinessState
+  controllerReadinessState
 } from '@/readiness/readiness-item';
 import type { SystemStatus } from '@/types';
 
@@ -24,8 +24,8 @@ describe('readiness presentation states', () => {
     expect(kvmReadinessState(modules())).toBe('success');
     expect(kvmReadinessState(modules({ controllerState: 'active' }))).toBe('active');
     expect(kvmReadinessState(modules({ kvmBusy: true }))).toBe('error');
-    expect(managerReadinessState('idle')).toBe('success');
-    expect(managerReadinessState('activating')).toBe('active');
-    expect(managerReadinessState('recovery-required')).toBe('error');
+    expect(controllerReadinessState('idle')).toBe('success');
+    expect(controllerReadinessState('activating')).toBe('active');
+    expect(controllerReadinessState('recovery-required')).toBe('error');
   });
 });

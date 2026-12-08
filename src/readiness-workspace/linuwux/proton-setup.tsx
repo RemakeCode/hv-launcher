@@ -18,7 +18,7 @@ import { setupEventStore } from '@/setup-events';
 import { LoadingSpinner } from '@/shared/loading-spinner';
 import { logger } from '@/shared/logger';
 import {
-    isSupportedProtonArchive,
+    hasSupportedProtonArchiveSuffix,
     type ProtonDraft,
     type ProtonDraftAction
 } from '@/readiness-workspace/linuwux/proton-state';
@@ -114,7 +114,7 @@ export function ProtonSetup({ draft, installedTools, mutationActive, onDraft }: 
                 onDraft({ type: 'selection-cancelled', previous });
                 return;
             }
-            if (!isSupportedProtonArchive(path)) {
+            if (!hasSupportedProtonArchiveSuffix(path)) {
                 throw new Error('Select a .tar.gz, .tgz, or .tar.xz Proton archive.');
             }
             onDraft({ type: 'selection-started' });
