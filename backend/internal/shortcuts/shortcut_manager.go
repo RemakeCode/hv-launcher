@@ -24,8 +24,6 @@ type LaunchSelection struct {
 	Params                []model.RuntimeParam
 }
 
-var ErrAlreadyManaged = errors.New("launch value already contains the HV Launcher wrapper")
-
 func (m *ShortcutManager) Enable(appID, name string, shortcut bool, originalLaunchOptions string, selection LaunchSelection) (model.ManagedGame, error) {
 	if _, exists := m.Store.Game(appID); exists {
 		return model.ManagedGame{}, fmt.Errorf("app ID %s is already managed", appID)
@@ -73,8 +71,12 @@ func (m *ShortcutManager) composeLaunchOptions(originalLaunchOptions, appID stri
 	if usesRuntime && !filepath.IsAbs(selection.RuntimeExecutablePath) {
 		return "", errors.New("runtime mode requires an absolute wrapper path")
 	}
-	if strings.Contains(originalLaunchOptions, "hv-launcher run --app-id") {
-		return "", ErrAlreadyManaged
+	hasLauncher, err := m.checkExistingLauncher(originalLaunchOptions, appID, selection)
+	if err != nil {
+		return "", err
+	}
+	if hasLauncher {
+		return originalLaunchOptions, nil
 	}
 
 	launcher := shellQuote(m.HVLauncherExecPath) + " run --app-id " + shellQuote(appID) + " --"
@@ -113,6 +115,55 @@ func (m *ShortcutManager) composeLaunchOptions(originalLaunchOptions, appID stri
 	}
 
 	return launch + " " + command, nil
+}
+
+func (m *ShortcutManager) checkExistingLauncher(options, appID string, selection LaunchSelection) (bool, error) {
+	var tokens []string
+	for remaining := strings.TrimSpace(options); remaining != ""; {
+		end := shellTokenEnd(remaining, 0)
+		tokens = append(tokens, remaining[:end])
+		remaining = strings.TrimSpace(remaining[end:])
+	}
+
+	found := false
+	for index, token := range tokens {
+		if index+1 >= len(tokens) || tokens[index+1] != "run" {
+			continue
+		}
+
+		path := strings.Trim(token, "'\"")
+		currentExecutable := token == shellQuote(m.HVLauncherExecPath) || path == m.HVLauncherExecPath
+		if !currentExecutable && filepath.Base(path) != "hv-launcher" {
+			continue
+		}
+		if found {
+			return false, errors.New("launch options contain more than one HV Launcher command")
+		}
+		if !currentExecutable {
+			return false, errors.New("launch options point to a different HV Launcher executable")
+		}
+		if index+5 >= len(tokens) || tokens[index+2] != "--app-id" || tokens[index+4] != "--" {
+			return false, errors.New("launch options contain an incomplete HV Launcher command")
+		}
+		if tokens[index+3] != appID && tokens[index+3] != shellQuote(appID) && tokens[index+3] != strconv.Quote(appID) {
+			return false, errors.New("launch options contain an HV Launcher command for a different shortcut")
+		}
+
+		child := tokens[index+5]
+		if selection.Mode == model.ModeProton {
+			switch filepath.Base(strings.Trim(child, "'\"")) {
+			case "linuwux", "artitux":
+				return false, errors.New("existing HV Launcher command uses a different launch method")
+			}
+		} else if child != shellQuote(selection.RuntimeExecutablePath) &&
+			strings.Trim(child, "'\"") != selection.RuntimeExecutablePath {
+			return false, errors.New("existing HV Launcher command uses a different launch method")
+		}
+
+		found = true
+	}
+
+	return found, nil
 }
 
 func shellQuote(value string) string {

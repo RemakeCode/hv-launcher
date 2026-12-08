@@ -1,7 +1,6 @@
 package shortcuts
 
 import (
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,10 +40,29 @@ func TestLaunchOptionsPreservesLaunchForms(t *testing.T) {
 	}
 }
 
-func TestLaunchOptionsRejectsNestedWrapper(t *testing.T) {
-	_, err := (&ShortcutManager{HVLauncherExecPath: "/wrapper"}).composeLaunchOptions("/plugin/bin/hv-launcher run --app-id 42 -- %command%", "42", LaunchSelection{Mode: model.ModeProton})
-	if !errors.Is(err, ErrAlreadyManaged) {
-		t.Fatalf("got %v", err)
+func TestLaunchOptionsAdoptExistingWrapper(t *testing.T) {
+	manager := &ShortcutManager{HVLauncherExecPath: "/plugin path/bin/hv-launcher"}
+	for _, selection := range []LaunchSelection{
+		{Mode: model.ModeProton},
+		{Mode: model.ModeArtituxRuntime, RuntimeExecutablePath: "/home/deck/.local/bin/artitux"},
+	} {
+		t.Run(string(selection.Mode), func(t *testing.T) {
+			launch, err := manager.composeLaunchOptions("FOO=1 %command% --flag", "42", selection)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			adopted, err := manager.composeLaunchOptions(launch, "42", selection)
+			if err != nil || adopted != launch {
+				t.Fatalf("expected unchanged launch options, got %q, %v", adopted, err)
+			}
+			if _, err := manager.composeLaunchOptions(launch, "43", selection); err == nil {
+				t.Fatal("accepted wrapper for another shortcut")
+			}
+			if _, err := manager.composeLaunchOptions(launch+" "+launch, "42", selection); err == nil {
+				t.Fatal("accepted duplicate wrappers")
+			}
+		})
 	}
 }
 

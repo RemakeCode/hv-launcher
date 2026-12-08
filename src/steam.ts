@@ -147,6 +147,8 @@ export async function enableManagedGame(
 ): Promise<void> {
   const original = await readLaunchOptions(game, bridge);
   const managed = await enableGame(game.appId, game.name, game.shortcut, original, mode, params);
+  if (managed.managedLaunch === original) return;
+
   try {
     setLaunchOptions(game, managed.managedLaunch, bridge);
   } catch (error) {
