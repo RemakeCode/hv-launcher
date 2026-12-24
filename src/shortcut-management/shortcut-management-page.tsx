@@ -159,6 +159,15 @@ const shortcutManagementStyles = `
     background: rgba(255, 255, 255, 0.035);
   }
 
+  .hv-shortcut-param:hover {
+    background: rgba(255, 255, 255, 0.10);
+  }
+
+  .hv-shortcut-param:has(.gpfocus, :focus-visible) {
+    background: rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.65);
+  }
+
   .hv-shortcut-param > span {
     min-width: 0;
     overflow-wrap: anywhere;
