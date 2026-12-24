@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"hv-launcher/internal/linuwux"
 	"hv-launcher/internal/model"
+	"hv-launcher/internal/shortcuts"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -32,12 +32,28 @@ func (s *Service) enableGame(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("game name must be between 1 and 256 characters"))
 		return
 	}
-	mode, err := s.resolveMode(r, request.Mode)
+
+	var params []model.RuntimeParam
+	for _, param := range request.Params {
+		if param.Value == nil {
+			writeError(w, http.StatusBadRequest, errors.New("runtime parameter value is required"))
+			return
+		}
+		params = append(params, model.RuntimeParam{Name: param.Name, Value: *param.Value})
+	}
+
+	mode, runtimeExecutablePath, err := s.options.Inspector.ResolveMode(request.Mode)
 	if err != nil {
 		writeError(w, http.StatusConflict, err)
 		return
 	}
-	managed, err := s.options.Manager.EnableWithMode(appID, request.Name, request.Shortcut, request.CurrentLaunch, mode, request.Params...)
+
+	selection := shortcuts.LaunchSelection{
+		Mode:                  mode,
+		RuntimeExecutablePath: runtimeExecutablePath,
+		Params:                params,
+	}
+	managed, err := s.options.Shortcuts.Enable(appID, request.Name, request.Shortcut, request.CurrentLaunch, selection)
 	if err != nil {
 		s.options.Logger.Error("failed to enable shortcut management", "app_id", appID, "name", request.Name, "error", err)
 		writeError(w, http.StatusConflict, err)
@@ -47,27 +63,9 @@ func (s *Service) enableGame(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, manageResponse(managed))
 }
 
-func (s *Service) resolveMode(r *http.Request, requested linuwux.Mode) (linuwux.Mode, error) {
-	requested = requested.ResolveLegacyMode()
-	if !requested.Valid() {
-		return "", errors.New("mode must be proton or runtime")
-	}
-	status, err := s.options.Inspector.Inspect(r.Context(), string(s.options.Controller.State()))
-	if err != nil {
-		return "", err
-	}
-	if requested == linuwux.ModeProton && !status.LinUwUx.Proton.Found {
-		return "", errors.New("LinUwUx Proton is not currently available")
-	}
-	if requested == linuwux.ModeRuntime && !status.LinUwUx.Runtime.Available {
-		return "", errors.New("LinUwUx runtime is not currently available")
-	}
-	return requested, nil
-}
-
 func manageResponse(game model.ManagedGame) model.ManageGameResponse {
 	return model.ManageGameResponse{
-		AppID: game.AppID, ManagedLaunch: game.ManagedLaunch, WrapperPath: game.WrapperPath, Mode: game.Mode.ResolveLegacyMode(),
+		AppID: game.AppID, ManagedLaunch: game.ManagedLaunch, WrapperPath: game.WrapperPath, Mode: game.Mode,
 	}
 }
 
@@ -83,7 +81,7 @@ func (s *Service) disableGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.options.Manager.Disable(appID); err != nil {
+	if err := s.options.Shortcuts.Disable(appID); err != nil {
 		s.options.Logger.Error("failed to disable shortcut management", "app_id", appID, "error", err)
 		writeError(w, http.StatusNotFound, err)
 		return

@@ -10,8 +10,8 @@ import type {
   UMIPInspection,
   ModulePreflight,
   ModuleTestResponse,
-  LinUwUxMode,
-  LinUwUxParam
+  LaunchMode,
+  RuntimeParam
 } from '@/types';
 
 export const BASE_URL = 'http://127.0.0.1:42991/v1';
@@ -26,14 +26,14 @@ export const enableGame = (
   name: string,
   shortcut: boolean,
   currentLaunch: string,
-  mode?: LinUwUxMode,
-  params: LinUwUxParam[] = []
+  mode: LaunchMode,
+  params: RuntimeParam[] = []
 ) =>
   fetcher.post<ManageResponse>(`/games/${appId}/enable`, {
     name,
     shortcut,
     currentLaunch,
-    ...(mode ? { mode } : {}),
+    mode,
     ...(params.length > 0 ? { params } : {})
   });
 export const disableGame = (appId: string) => fetcher.post<void>(`/games/${appId}/disable`, {});

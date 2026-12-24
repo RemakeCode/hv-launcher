@@ -5,7 +5,7 @@ HV Launcher is a Decky Loader plugin that checks whether your system is ready to
 ## Features
 
 - Checks whether your system is ready.
-- Guides LinUwUx Proton, UMIP, and CPUID module setup, and detects an externally installed LinUwUx runtime.
+- Guides LinUwUx Proton, UMIP, and CPUID module setup, and detects externally installed LinUwUx and Artitux runtimes.
 - Manages only the non-Steam game shortcuts you choose.
 - Starts and stops the hypervisor around managed games when required.
 
@@ -44,12 +44,14 @@ HV Launcher is a Decky Loader plugin that checks whether your system is ready to
 
 ## Installation
 
-Before starting, choose either LinUwUx integration method:
+Depending on your system and chosen launch method, you may need:
 
-- A compatible LinUwUx Proton archive that you provide, or the user-scoped LinUwUx runtime installed using upstream instructions.
+- A compatible LinUwUx Proton archive that you provide.
+- The user-scoped LinUwUx runtime installed using upstream instructions.
+- The Artitux runtime installed using upstream instructions.
 - The `cpuid_fault_emulation.zip` archive if your system requires the CPUID module.
 
-HV Launcher does not download runtime assets, Proton archives, or CPUID-module archives. Use the upstream runtime installation instructions and obtain archives from sources you trust.
+HV Launcher does not download runtimes or setup archives.
 
 1. Download the latest `hv-launcher-v*.zip` from the [Releases page](https://github.com/RemakeCode/hv-launcher/releases). Do not extract it.
 2. Open Decky Loader and go to **Settings → Developer**.
@@ -60,17 +62,11 @@ HV Launcher does not download runtime assets, Proton archives, or CPUID-module a
 
 Some setup changes require restarting Steam or rebooting the system before readiness can pass.
 
-## LinUwUx runtime
+## Launch methods
 
-Install and update the runtime using the [upstream instructions](https://github.com/brcly/linuwux-runtime#install), then refresh Readiness. HV Launcher detects the Decky user's `~/.local/bin/linuwux` and `~/.local/share/linuwux/LinUwUx.so`. Games continue to use their existing Wine/Proton runner; Flatpak launchers must be able to access both files.
+HV Launcher supports **Patched Proton**, **LinUwUx Runtime**, and **Artitux Runtime**. Install the runtimes using the [LinUwUx](https://github.com/brcly/linuwux-runtime#install) or [Artitux](https://github.com/Lumice/artitux#quick-start) instructions, then refresh Readiness.
 
-Selecting Runtime for a disabled shortcut exposes optional LinUwUx params. Leave them off unless you understand them or the game's compatibility instructions require them. Enabled shortcuts show the selected variables as text; disable the shortcut to change them. HV Launcher places them before the runtime and restores the original launch options when management is disabled, subject to existing external-edit protection.
-
-Choose **Patched Proton** or **LinUwUx runtime** beside the shortcut's enable toggle. To change an enabled shortcut's method, disable it, select the new method, then enable it again. Existing records without a method retain patched Proton behavior and their saved launch options.
-
-Runtime launches use absolute paths in the order HV Launcher → LinUwUx → the original command, including Gamescope when present. Disabling management restores the saved original launch options, even if the current launch options were edited while managed.
-
-[LinUwUx by brcly](https://github.com/brcly/linuwux-runtime) is a separately licensed upstream project. The plugin does not contain or acquire its runtime assets.
+Select a launch method beside an available shortcut. Runtime methods offer optional settings under **Options**. Disable a managed shortcut to change its method or settings.
 
 ## System support
 
@@ -91,10 +87,11 @@ journalctl -u plugin_loader -f
 
 ## Disable and uninstall
 
-Turn off management for every game before uninstalling. This lets HV Launcher restore each shortcut to its original state. If a shortcut was changed or recreated after it was enabled, HV Launcher keeps the newer value and removes its stale management record instead of overwriting the shortcut.
+Turn off management for every game before uninstalling. This restores the launch options saved when management was enabled, replacing any changes made to those options while managed. For shortcuts no longer present in Steam, HV Launcher removes the saved management record.
 
-If you uninstall the plugin first, reinstall it and turn off management for each game before removing it again. Advanced users can restore the Steam launch values manually before deleting `~/.local/share/hv-launcher`.
 
-## Some Technical details and development
+## Development
 
-See [Technical details](TECHNICAL.md) for the guided setup behavior, game lifecycle, module recovery model, local setup boundary, build instructions, and visual fixture workflow.
+Install the frontend dependencies with `npm install`. Use `task build` to build the frontend and backend, `task test` to run their checks, and `task package` to create `package/hv-launcher.zip`.
+
+On Linux, `task dev` builds, deploys a debug-enabled package to Decky, and watches the frontend and backend for changes. It requires Air, npm, flock, rsync, and sudo. `task deploy:dev` deploys an existing build with debugging enabled.

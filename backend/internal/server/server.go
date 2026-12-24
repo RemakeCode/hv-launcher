@@ -34,7 +34,7 @@ const (
 type Options struct {
 	Config          *config.Store
 	Inspector       *system.Inspector
-	Manager         *shortcuts.Manager
+	Shortcuts       *shortcuts.ShortcutManager
 	Controller      *hypervisor.Controller
 	ProcessReader   system.Reader
 	ProcRoot        string
@@ -55,7 +55,7 @@ type Service struct {
 }
 
 func New(options Options) (*Service, error) {
-	if options.Config == nil || options.Inspector == nil || options.Manager == nil || options.Controller == nil ||
+	if options.Config == nil || options.Inspector == nil || options.Shortcuts == nil || options.Controller == nil ||
 		options.Proton == nil || options.Jobs == nil || options.UMIP == nil ||
 		options.Capabilities == nil || options.ModulePreflight == nil ||
 		options.ModuleInstaller == nil {

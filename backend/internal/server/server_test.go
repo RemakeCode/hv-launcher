@@ -19,8 +19,8 @@ import (
 	"hv-launcher/internal/hypervisor"
 	"hv-launcher/internal/jobs"
 	"hv-launcher/internal/linuwux/proton"
-	linuwuxruntime "hv-launcher/internal/linuwux/runtime"
 	"hv-launcher/internal/model"
+	"hv-launcher/internal/runtimes"
 	"hv-launcher/internal/shortcuts"
 	"hv-launcher/internal/system"
 	"hv-launcher/internal/umip"
@@ -91,14 +91,14 @@ func newTestService(t *testing.T) (*Service, string, *config.Store, *hypervisor.
 	inspector := &system.Inspector{Reader: system.OSReader{}, Runner: host, Paths: system.Paths{
 		CPUInfo: cpu, KernelRelease: kernel, ModulesRoot: modules, SteamRoots: []string{steamRoot},
 	}}
-	runtimeManager, err := linuwuxruntime.NewInspector(root)
+	runtimeInspector, err := runtimes.NewInspector(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	inspector.Runtime = runtimeManager
-	manager := &shortcuts.Manager{
-		Store: store, WrapperPath: "/home/deck/homebrew/plugins/hv-launcher/bin/hv-launcher",
-		RuntimePath: filepath.Join(root, ".local", "bin", "linuwux"),
+	inspector.Runtime = runtimeInspector
+	shortcutManager := &shortcuts.ShortcutManager{
+		Store:              store,
+		HVLauncherExecPath: "/home/deck/homebrew/plugins/hv-launcher/bin/hv-launcher",
 	}
 	capabilities, err := auth.NewVerifier(testSetupSecret())
 	if err != nil {
@@ -115,7 +115,7 @@ func newTestService(t *testing.T) (*Service, string, *config.Store, *hypervisor.
 	})
 	umipInspector.Runner = host
 	service, err := New(Options{
-		Config: store, Inspector: inspector, Manager: manager, Controller: controller,
+		Config: store, Inspector: inspector, Shortcuts: shortcutManager, Controller: controller,
 		ProcessReader: system.OSReader{}, ProcRoot: filepath.Join(root, "proc"),
 		Proton: proton.NewInstaller(root), Jobs: jobs.NewCoordinator(),
 		UMIP:            umipInspector,
@@ -163,7 +163,7 @@ func TestHandlerRoutesAndStrictRequests(t *testing.T) {
 	if unknown.Code != http.StatusForbidden {
 		t.Fatalf("unknown App ID returned %d", unknown.Code)
 	}
-	if err := store.PutGame(model.ManagedGame{AppID: "10", Name: "Test", ManagedLaunch: "managed"}); err != nil {
+	if err := store.PutGame(model.ManagedGame{AppID: "10", Mode: model.ModeProton, Name: "Test", ManagedLaunch: "managed"}); err != nil {
 		t.Fatal(err)
 	}
 	valid := perform(service.Handler(), http.MethodPost, "/v1/sessions", `{"appId":"10"}`)
@@ -214,7 +214,7 @@ func TestDeckyCORSRejectsOtherBrowserOrigins(t *testing.T) {
 
 func TestEnableDisableAndConflict(t *testing.T) {
 	service, _, store, _ := newTestService(t)
-	enabled := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", `{"name":"Frontend Game","shortcut":true,"currentLaunch":"MANGOHUD=1 %command%"}`)
+	enabled := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", `{"name":"Frontend Game","shortcut":true,"mode":"proton","currentLaunch":"MANGOHUD=1 %command%"}`)
 	if enabled.Code != http.StatusOK {
 		t.Fatalf("enable returned %d: %s", enabled.Code, enabled.Body.String())
 	}
@@ -231,7 +231,7 @@ func TestEnableIgnoresReadinessStatus(t *testing.T) {
 	service, root, store, _ := newTestService(t)
 	writeServerFile(t, filepath.Join(root, "cpuinfo"), "processor : 0\nvendor_id : Other\ncpu family : 1\nmodel : 1\nmodel name : Unsupported CPU\nflags :\n\n")
 
-	response := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", `{"name":"Unsupported Host Game","shortcut":true,"currentLaunch":""}`)
+	response := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", `{"name":"Unsupported Host Game","shortcut":true,"mode":"proton","currentLaunch":""}`)
 	if response.Code != http.StatusOK {
 		t.Fatalf("enable was blocked by readiness status: %d: %s", response.Code, response.Body.String())
 	}
@@ -243,7 +243,7 @@ func TestEnableIgnoresReadinessStatus(t *testing.T) {
 func TestNativeSessionUsesPassthroughMode(t *testing.T) {
 	service, root, _, controller := newTestService(t)
 	writeServerFile(t, filepath.Join(root, "cpuinfo"), "processor : 0\nvendor_id : GenuineIntel\ncpu family : 6\nmodel : 60\nmodel name : Native CPU\nflags : cpuid_fault\n\n")
-	if response := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", `{"name":"Native Game","shortcut":true,"currentLaunch":""}`); response.Code != http.StatusOK {
+	if response := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", `{"name":"Native Game","shortcut":true,"mode":"proton","currentLaunch":""}`); response.Code != http.StatusOK {
 		t.Fatalf("enable returned %d: %s", response.Code, response.Body.String())
 	}
 
@@ -266,7 +266,7 @@ func TestNativeSessionUsesPassthroughMode(t *testing.T) {
 func TestUnsupportedSessionIsRejectedAtRuntime(t *testing.T) {
 	service, root, _, controller := newTestService(t)
 	writeServerFile(t, filepath.Join(root, "cpuinfo"), "processor : 0\nvendor_id : Other\ncpu family : 1\nmodel : 1\nmodel name : Unsupported CPU\nflags :\n\n")
-	if response := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", `{"name":"Unsupported Game","shortcut":true,"currentLaunch":""}`); response.Code != http.StatusOK {
+	if response := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", `{"name":"Unsupported Game","shortcut":true,"mode":"proton","currentLaunch":""}`); response.Code != http.StatusOK {
 		t.Fatalf("enable returned %d: %s", response.Code, response.Body.String())
 	}
 
@@ -282,8 +282,8 @@ func TestUnsupportedSessionIsRejectedAtRuntime(t *testing.T) {
 func TestEnableRejectsMalformedFrontendMetadata(t *testing.T) {
 	service, _, _, _ := newTestService(t)
 	tests := []string{
-		`{"name":"","shortcut":true,"currentLaunch":""}`,
-		`{"name":"Game","shortcut":true,"currentLaunch":"","target":"/bin/evil"}`,
+		`{"name":"","shortcut":true,"mode":"proton","currentLaunch":""}`,
+		`{"name":"Game","shortcut":true,"mode":"proton","currentLaunch":"","target":"/bin/evil"}`,
 	}
 	for _, payload := range tests {
 		response := perform(service.Handler(), http.MethodPost, "/v1/games/10/enable", payload)
@@ -295,7 +295,7 @@ func TestEnableRejectsMalformedFrontendMetadata(t *testing.T) {
 
 func TestConcurrentSessionCallsAreSerialized(t *testing.T) {
 	service, _, store, controller := newTestService(t)
-	if err := store.PutGame(model.ManagedGame{AppID: "10", Name: "Test"}); err != nil {
+	if err := store.PutGame(model.ManagedGame{AppID: "10", Mode: model.ModeProton, Name: "Test"}); err != nil {
 		t.Fatal(err)
 	}
 	var wait sync.WaitGroup

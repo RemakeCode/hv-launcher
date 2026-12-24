@@ -85,6 +85,7 @@ tasks:
       - cp plugin.json package.json main.py "{{.PACKAGE_ROOT}}/"
       - cp bin/hv-launcher "{{.PACKAGE_ROOT}}/bin/"
       - cp -R dist/. "{{.PACKAGE_ROOT}}/dist/"
+      - node scripts/prepare-decky-manifest.mjs
 
   package:artifact:
     internal: true
@@ -108,6 +109,11 @@ tasks:
       - 'sudo -n rsync -a --delete "{{.ROOT_DIR}}/{{.PACKAGE_ROOT}}/" "{{.DECKY_PLUGIN_DIR}}/{{.PLUGIN_SLUG}}/"'
       - 'touch "{{.DECKY_PLUGIN_DIR}}/{{.PLUGIN_SLUG}}/main.py"'
 
+  deploy:dev:
+    desc: Synchronize a debug-enabled development package into Decky
+    cmds:
+      - HV_LAUNCHER_DECKY_DEBUG=1 task deploy
+
   clean:
     desc: Remove all generated build and package files
     cmds:
@@ -129,7 +135,7 @@ tasks:
         msg: sudo is required to deploy the plugin
     cmds:
       - task --parallel frontend backend
-      - task: deploy
+      - task: deploy:dev
       - task --parallel dev:frontend dev:backend
 
   dev:frontend:
@@ -165,19 +171,12 @@ tasks:
         msg: flock is required to serialize parallel deployments
     cmds:
       - mkdir -p .task
-      - flock .task/hv-launcher-deploy.lock task deploy
+      - HV_LAUNCHER_DECKY_DEBUG=1 flock .task/hv-launcher-deploy.lock task deploy
 
   frontend:
     desc: Build the Decky frontend
     cmds:
       - npm run build
-
-  frontend:visual:
-    desc: Build the Decky frontend with a spoofed QAM or readiness-workspace fixture
-    vars:
-      FIXTURE: '{{default "hypervisor-ready" .FIXTURE}}'
-    cmds:
-      - 'HV_QAM_VISUAL_FIXTURE={{.FIXTURE}} npm run build'
 
   backend:
     desc: Build the Linux amd64 Go backend

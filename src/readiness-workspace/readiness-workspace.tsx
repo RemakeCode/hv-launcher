@@ -5,12 +5,6 @@ import type { IconType } from 'react-icons';
 import { getModulePreflight, getStatus, getUMIPInspection } from '@/api';
 import { READINESS_ROUTE } from '@/qam/qam';
 import { ReadinessItem, readinessColor } from '@/readiness/readiness-item';
-import {
-  getQAMVisualFixture,
-  getReadinessWorkspaceModuleFixture,
-  getReadinessWorkspaceProtonFixture,
-  getReadinessWorkspaceUMIPFixture
-} from '@/readiness/visual-fixtures';
 import { LoadingSpinner } from '@/shared/loading-spinner';
 import { logger } from '@/shared/logger';
 import { readinessError } from '@/shortcut-management/management';
@@ -36,15 +30,17 @@ interface ReadinessDetailProps {
 }
 
 const workspaceIcons: Record<string, IconType> = {
-  'umip': FaShieldAlt,
+  umip: FaShieldAlt,
   'emulation-module': FaPuzzlePiece,
-  'linuwux': FaWineBottle
+  'runtime': FaWineBottle
 };
 
 const workspaceTitles: Record<string, string> = {
   'emulation-module': 'CPUID module',
-  'linuwux': 'LinUwUx integration'
+  runtime: 'Launch methods'
 };
+
+const ARTITUX_UPSTREAM_URL = 'https://github.com/Lumice/artitux#quick-start';
 
 const PROTON_COMPLETION_HOLD_MS = 2_000;
 
@@ -86,51 +82,34 @@ export function ReadinessWorkspace() {
   const [status, setStatus] = useState<SystemStatus>();
   const [selected, setSelected] = useState('');
   const [error, setError] = useState('');
-  const [protonDraft, dispatchProton] = useReducer(
-    protonDraftReducer,
-    getReadinessWorkspaceProtonFixture() ?? emptyProtonDraft
-  );
-  const [umipDraft, dispatchUMIP] = useReducer(umipDraftReducer, getReadinessWorkspaceUMIPFixture() ?? emptyUMIPDraft);
-  const [moduleDraft, dispatchModule] = useReducer(
-    moduleDraftReducer,
-    getReadinessWorkspaceModuleFixture()?.draft ?? emptyModuleDraft
-  );
+  const [protonDraft, dispatchProton] = useReducer(protonDraftReducer, emptyProtonDraft);
+  const [umipDraft, dispatchUMIP] = useReducer(umipDraftReducer, emptyUMIPDraft);
+  const [moduleDraft, dispatchModule] = useReducer(moduleDraftReducer, emptyModuleDraft);
   const [modulePreflight, setModulePreflight] = useState<ModulePreflight>();
   const [mutationActive, setMutationActive] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
-      const fixture = getQAMVisualFixture();
-      const next = fixture?.status ?? (await getStatus());
+      const next = await getStatus();
       const checks = readinessWorkspaceChecks(next.checks);
       setStatus(next);
       setSelected((current) => current || initialReadinessSelection(checks));
       setError('');
       if (checks.some((check) => check.id === 'umip')) {
-        const visualUMIP = getReadinessWorkspaceUMIPFixture();
-        if (fixture && visualUMIP?.inspection) {
-          dispatchUMIP({ type: 'inspection-loaded', inspection: visualUMIP.inspection });
-        } else {
-          try {
-            dispatchUMIP({ type: 'inspection-loaded', inspection: await getUMIPInspection() });
-          } catch (reason) {
-            logger.error('Failed to inspect UMIP boot configuration', reason);
-            dispatchUMIP({ type: 'inspection-failed', error: readinessError(reason) });
-          }
+        try {
+          dispatchUMIP({ type: 'inspection-loaded', inspection: await getUMIPInspection() });
+        } catch (reason) {
+          logger.error('Failed to inspect UMIP boot configuration', reason);
+          dispatchUMIP({ type: 'inspection-failed', error: readinessError(reason) });
         }
       }
       if (checks.some((check) => check.id === 'emulation-module')) {
-        const visualModule = getReadinessWorkspaceModuleFixture();
-        if (fixture && visualModule) {
-          setModulePreflight(visualModule.preflight);
-        } else {
-          try {
-            const nextModulePreflight = await getModulePreflight();
-            setModulePreflight(nextModulePreflight);
-          } catch (reason) {
-            logger.error('Failed to inspect CPUID module requirements', reason);
-            dispatchModule({ type: 'preflight-failed', error: readinessError(reason) });
-          }
+        try {
+          const nextModulePreflight = await getModulePreflight();
+          setModulePreflight(nextModulePreflight);
+        } catch (reason) {
+          logger.error('Failed to inspect CPUID module requirements', reason);
+          dispatchModule({ type: 'preflight-failed', error: readinessError(reason) });
         }
       }
     } catch (reason) {
@@ -173,7 +152,7 @@ export function ReadinessWorkspace() {
 
   if (!status) {
     return (
-      <PanelSection title='System readiness'>
+      <PanelSection title='Readiness'>
         <style>{readinessWorkspaceStyles}</style>
         <div className='hv-readiness-workspace-loading'>{error || <LoadingSpinner />}</div>
       </PanelSection>
@@ -184,21 +163,21 @@ export function ReadinessWorkspace() {
   const pages = checks.map((check) => {
     const Icon = workspaceIcons[check.id] ?? FaExclamationTriangle;
     const content =
-      check.id === 'linuwux' ? (
+      check.id === 'runtime' ? (
         <>
           <ProtonSetup
             draft={protonDraft}
-            installedTools={(status.linuwux?.proton ?? status.proton).tools}
+            installedTools={status.proton.tools}
             mutationActive={mutationActive}
             onDraft={dispatchProton}
           />
           <PanelSection title='LinUwUx runtime'>
             <Field
-              label={status.linuwux?.runtime?.available ? 'Runtime detected' : 'Runtime unavailable'}
+              label={status.linuwuxRuntime?.state === 'available' ? 'Runtime detected' : 'Runtime unavailable'}
               description={
-                status.linuwux?.runtime?.available
+                status.linuwuxRuntime?.state === 'available'
                   ? 'Ready for shortcuts using the LinUwUx runtime.'
-                  : (status.linuwux?.runtime?.detail ??
+                  : (status.linuwuxRuntime?.detail ??
                     'Reload the plugin with the updated backend to detect the runtime.')
               }
             />
@@ -210,6 +189,24 @@ export function ReadinessWorkspace() {
               <DialogButton
                 onClick={() => Navigation.NavigateToExternalWeb('https://github.com/brcly/linuwux-runtime#install')}
               >
+                Open instructions
+              </DialogButton>
+            </Field>
+          </PanelSection>
+          <PanelSection title='Artitux runtime'>
+            <Field
+              label={status.artitux?.state === 'available' ? 'Runtime detected' : 'Runtime unavailable'}
+              description={
+                status.artitux?.detail ??
+                'Artitux is installed separately. Reload the plugin with the updated backend to detect it.'
+              }
+            />
+            <Field
+              label='Installation and updates'
+              description='Follow the upstream instructions. Flatpak launchers need access to the wrapper and library.'
+              inlineWrap='shift-children-below'
+            >
+              <DialogButton onClick={() => Navigation.NavigateToExternalWeb(ARTITUX_UPSTREAM_URL)}>
                 Open instructions
               </DialogButton>
             </Field>
@@ -253,7 +250,7 @@ export function ReadinessWorkspace() {
     <>
       <style>{readinessWorkspaceStyles}</style>
       <SidebarNavigation
-        title='System readiness'
+        title='Readiness'
         pages={pages}
         page={readinessPageLink(READINESS_ROUTE, selected)}
         onPageRequested={(page) => {

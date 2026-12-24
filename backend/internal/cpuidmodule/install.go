@@ -72,7 +72,7 @@ func (i *Installer) Install(ctx context.Context, selectedPath string, dependency
 	}
 
 	progress("validating-source", 15, "Validating the staged CPUID module archive")
-	inspection, err := inspector.ValidatePath(stagedArchive)
+	inspection, err := inspector.InspectArchive(stagedArchive)
 	if err != nil {
 		return InstallResult{}, err
 	}

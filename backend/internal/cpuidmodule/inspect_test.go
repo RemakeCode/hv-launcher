@@ -19,7 +19,7 @@ type zipFixtureEntry struct {
 
 func TestInspectAcceptsCurrentFlatModuleLayout(t *testing.T) {
 	archivePath := writeModuleZIP(t, validModuleEntries())
-	inspection, err := NewInspector().ValidatePath(archivePath)
+	inspection, err := NewInspector().InspectArchive(archivePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestInspectAcceptsUpdatedVersionAndChangedSourceLayout(t *testing.T) {
 		{name: "Makefile", content: "obj-m += cpuid_fault_emulation.o\n", mode: 0o644},
 		{name: "module/main.c", content: "int module(void) { return 0; }\n", mode: 0o644},
 	}
-	inspection, err := NewInspector().ValidatePath(writeModuleZIP(t, entries))
+	inspection, err := NewInspector().InspectArchive(writeModuleZIP(t, entries))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,9 +96,9 @@ func TestInspectRejectsUnsafeAndIncompleteZIPs(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, err := NewInspector().ValidatePath(writeModuleZIP(t, test.entries()))
+			_, err := NewInspector().InspectArchive(writeModuleZIP(t, test.entries()))
 			if !errors.Is(err, test.want) {
-				t.Fatalf("ValidatePath() error = %v, want %v", err, test.want)
+				t.Fatalf("InspectArchive() error = %v, want %v", err, test.want)
 			}
 		})
 	}
@@ -121,9 +121,9 @@ func TestInspectEnforcesEveryResourceLimit(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			inspector := &Inspector{Limits: test.limits}
-			if _, err := inspector.ValidatePath(archivePath); !errors.Is(err, ErrResourceLimit) &&
+			if _, err := inspector.InspectArchive(archivePath); !errors.Is(err, ErrResourceLimit) &&
 				!(test.name == "path bytes" && errors.Is(err, ErrUnsafeEntry)) {
-				t.Fatalf("ValidatePath() error = %v", err)
+				t.Fatalf("InspectArchive() error = %v", err)
 			}
 		})
 	}
@@ -135,14 +135,14 @@ func TestInspectAcceptsSelectedSymlinkAndRejectsNonZIP(t *testing.T) {
 	if err := os.Symlink(realArchive, symlink); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewInspector().ValidatePath(symlink); err != nil {
+	if _, err := NewInspector().InspectArchive(symlink); err != nil {
 		t.Fatalf("selected symlink returned %v", err)
 	}
 	notZIP := filepath.Join(t.TempDir(), "module.zip")
 	if err := os.WriteFile(notZIP, []byte("not a zip"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewInspector().ValidatePath(notZIP); !errors.Is(err, ErrInvalidArchive) {
+	if _, err := NewInspector().InspectArchive(notZIP); !errors.Is(err, ErrInvalidArchive) {
 		t.Fatalf("non-ZIP returned %v", err)
 	}
 }
